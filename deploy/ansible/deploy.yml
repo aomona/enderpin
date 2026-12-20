@@ -25,7 +25,7 @@
     - name: Validate deployment identity and platform
       ansible.builtin.assert:
         that:
-          - ansible_facts.os_family == 'Debian'
+          - ansible_facts.os_family in ['Debian', 'RedHat']
           - enderpin_root is match('^/[a-zA-Z0-9/_-]+$')
           - enderpin_root not in ['/', '/srv', '/var', '/home', '/usr', '/etc']
           - enderpin_revision is match('^[0-9a-f]{40}$')
@@ -47,13 +47,46 @@
         name: [acl, bubblewrap, nftables, tar, ca-certificates]
         update_cache: true
         state: present
+      when: ansible_facts.os_family == 'Debian'
+    - name: Install host tools on RedHat/Oracle Linux
+      ansible.builtin.dnf:
+        name: [acl, bubblewrap, nftables, tar, ca-certificates]
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+    - name: Locate bubblewrap executable
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - |
+            for p in /usr/bin/bwrap /usr/local/bin/bwrap; do
+              [ -f "$p" ] && [ -x "$p" ] || continue
+              help=$(env -i "$p" --help) || continue
+              if printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--disable-userns([[:space:]]|$)'; then
+                printf '%s' "$p"
+                exit 0
+              fi
+            done
+            echo 'Install bubblewrap with --disable-userns support' >&2
+            exit 1
+      register: enderpin_bwrap
+      changed_when: false
+    - name: Check required bubblewrap isolation option
+      ansible.builtin.command:
+        argv: ["{{ enderpin_bwrap.stdout }}", --help]
+      register: bwrap_help
+      changed_when: false
+    - name: Refuse a bubblewrap build without nested user namespace protection
+      ansible.builtin.assert:
+        that: "'--disable-userns' in bwrap_help.stdout"
+        fail_msg: "bubblewrap must support --disable-userns (install a newer package or build into /usr/local/bin/bwrap)."
     - name: Allow bubblewrap user namespaces on Ubuntu with AppArmor
       ansible.builtin.copy:
         dest: /etc/apparmor.d/enderpin-bwrap
         content: |
           abi <abi/4.0>,
           include <tunables/global>
-          profile enderpin-bwrap /usr/bin/bwrap flags=(unconfined) {
+          profile enderpin-bwrap {{ enderpin_bwrap.stdout }} flags=(unconfined) {
             userns,
           }
         mode: '0644'

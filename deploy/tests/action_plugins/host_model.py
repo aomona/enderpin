@@ -73,5 +73,9 @@ class ActionModule(ActionBase):
                 result.update(stdout="\n".join(lines), stdout_lines=lines)
             elif "show" in argv and "--json" in argv:
                 result["stdout"] = json.dumps(dict(plan=dict(folders=[]), fingerprint="test"))
+            elif task == "Locate bubblewrap executable":
+                result["stdout"] = "/usr/bin/bwrap"
+            elif task == "Check required bubblewrap isolation option":
+                result["stdout"] = "  --disable-userns  Disable nested user namespaces"
         path.write_text(json.dumps(state))
         return result

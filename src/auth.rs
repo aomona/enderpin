@@ -31,10 +31,14 @@ impl Session {
     }
 }
 
-pub(crate) fn state_root() -> Result<std::path::PathBuf> {
+pub(crate) fn state_base() -> Result<std::path::PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "enderpin")
         .context("OS application directory unavailable")?;
-    let root = dirs.data_local_dir();
+    Ok(dirs.data_local_dir().to_owned())
+}
+pub(crate) fn state_root() -> Result<std::path::PathBuf> {
+    let base = state_base()?;
+    let root = base.as_path();
     std::fs::create_dir_all(root)?;
     Ok(crate::storage::directory(&root.canonicalize()?, "auth")?.canonicalize()?)
 }

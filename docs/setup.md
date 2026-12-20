@@ -12,6 +12,8 @@ enderpin init my-network --target survival --type server \
 
 認証を有効にしたクライアントでは、`init`・`sync`・`update` が起動時と共通の対応表を使い、ランタイムやパッケージの重いダウンロード前にMinecraft・Fabric・Javaの対応を検査します。Fabricの版を省略した場合はupstreamのstableを選びますが、認証アダプター未対応なら停止して明示的な固定を案内します。自動で古い版へ切り替えたり、認証を無効化したりはしません。現在の対応と実証範囲は [認証対応表](auth-compatibility.md) を参照してください。サーバーのみの準備にはこのクライアント認証の制限を適用しません。公式authlibのハッシュ検査は認証付き起動時にも行います。
 
+`--target`は名前、`--type`は実行種別です。たとえば`survival`は`type = "server"`のターゲットで、設定は`survival/files/`、ワールドなどは`survival/run/`に置きます。`--target`を省略すると`client`を作成します。新規作成時の`--target all`は`client`と`server`の二つを同じMinecraft版・ローダーで作成します（VanillaまたはFabric）。
+
 ## 一つのmanifestから複数環境を用意する
 
 [設定例](configuration.md)の`enderpin.toml`を先に書き、次を実行します。
@@ -21,6 +23,8 @@ enderpin init --target all --no-interactive
 ```
 
 既存manifestの内容を読み、全対象の準備と未作成の初期設定生成を行います。既存manifestに対して`--minecraft`などの作成オプションを併用するとエラーです。設定を変更するにはmanifestを編集してください。失敗した準備は同じコマンドで再実行できます。`init --target survival`なら一つだけ対象にします。
+
+既存ワークスペースへターゲットを追加する場合も、先に`[targets.<名前>]`をmanifestへ追加し、`enderpin init --target <名前>`を実行します。`init --target <名前> --type server`で既存manifestに追記することはできません。
 
 ## 標準設定の生成方法
 

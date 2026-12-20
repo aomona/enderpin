@@ -72,9 +72,9 @@
   any_errors_fatal: true
   tasks:
     - name: Install OpenVPN
-      ansible.builtin.apt:
+      ansible.builtin.package:
         name: openvpn
-        update_cache: true
+        update_cache: "{{ true if ansible_facts.os_family == 'Debian' else omit }}"
         state: present
     - name: Create private gateway directories
       ansible.builtin.file:
@@ -139,9 +139,9 @@
   any_errors_fatal: true
   tasks:
     - name: Install OpenVPN
-      ansible.builtin.apt:
+      ansible.builtin.package:
         name: openvpn
-        update_cache: true
+        update_cache: "{{ true if ansible_facts.os_family == 'Debian' else omit }}"
         state: present
     - name: Create private client directory
       ansible.builtin.file:

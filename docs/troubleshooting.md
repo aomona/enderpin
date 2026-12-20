@@ -1,6 +1,6 @@
 # 困ったときは
 
-まず `enderpin --version` と、実行しているディレクトリを確認してください。このサイトはソース版の `format = 4` を説明しています。
+まず `enderpin --version` と、実行しているディレクトリを確認してください。このサイトはEnderpin v0.2.0の `format = 4` を説明しています。Wrapperを使う場合は`./enderpinw --version`で固定版も確認してください。
 
 ## `enderpin` が見つからない
 
@@ -8,7 +8,11 @@
 
 ## `init` で既存設定を変えられない
 
-`init` は初回用で、既存の `enderpin.toml` と `enderpin.lock` を上書きしません。MODの追加は `add`、取得のやり直しは `sync`、別のMinecraft版は別ディレクトリでセットアップします。
+既存manifestがある場合、`init`はその構成で対象を準備し、未作成の標準設定を生成します。`--minecraft`・`--loader`・`--type`などの作成オプションは併用できません。ターゲットの追加やMinecraft版の変更は`enderpin.toml`を編集してから、`init --target <名前>`または`sync --target <名前>`を実行してください。既存のワールドを別のMinecraft版で使う前にバックアップします。
+
+## `unknown target "client"`
+
+`--target`の省略時は`client`を選びます。`survival`など別の名前だけを宣言した構成では、`enderpin run --target survival`のように名前を明示してください。`--target server`も`server`という名前の宣言が必要です。`run`・`search`・`permissions`には`all`を指定できません。
 
 ## `configuration differs from the lock`
 
@@ -38,13 +42,17 @@ Enderpinが管理していない同名ファイルがあります。必要な内
 
 固定されたMODなどのファイルが変更されています。共有元のMOD設定を編集したい場合は、JARではなく `files/` 内の設定を変更します。固定済みの配布ファイルへ戻す場合のみ `restore` を使います。
 
+## `required dependency ... is disabled`
+
+`remove`や`disabled`で除外したパッケージを、ほかの有効なパッケージが必要としています。依存元も取り除くか、必須依存の除外を取り消してください。直接宣言だけを外して依存として残す場合は、manifestの`packages`から該当宣言を削除し、`disabled`に入れずに同期します。[パッケージの更新・削除](packages.md#更新・削除する)を参照してください。
+
 ## オンラインサーバーに参加できない
 
 初期設定ではアカウント認証が有効です。無効にした場合は、`enderpin permissions` でクライアントのアカウント認証を有効にして保存し、`enderpin login` を実行します。[ログインと起動](launch.md) の順序を確認してください。
 
 ## 権限の承認を求められる
 
-初回や、権限・MOD・共有管理下のファイルが変わった場合に承認が必要です。`enderpin permissions show` で内容を確認し、意図した変更なら承認してください。ゲームを実行中の場合は先に終了します。
+初回や、権限・MOD・共有管理下のファイルが変わった場合に承認が必要です。`enderpin permissions show --target <名前>`で対象の内容を確認し、意図した変更なら同じ対象を承認してください。ゲームを実行中の場合は先に終了します。管理ファイルはコメントだけの変更でもハッシュが変わるため、再承認が必要です。
 
 ## サンドボックスを開始できない
 
@@ -52,4 +60,4 @@ Linuxではbubblewrapと利用可能なユーザー名前空間が必要です�
 
 ## `unsupported manifest format`
 
-実行ファイルとワークスペースの形式が異なります。v0.1.3は `format = 2`、このサイトのソース版は `format = 4` です。[インストール](installation.md) と [手動移行手順](migration.md) を確認してください。既存環境を直接書き換える前に、全体をバックアップします。
+v0.2.0では`expected manifest format 4`と表示される場合もあります。実行ファイルとワークスペースの形式が異なります。v0.1.3は `format = 2`、v0.1.8は`format = 3`、v0.2.0は`format = 4`です。[インストール](installation.md) と [手動移行手順](migration.md) を確認してください。数字だけを書き換えず、既存環境全体をバックアップしてから移行します。

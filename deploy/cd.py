@@ -117,7 +117,8 @@ def main(argv=None):
     if args.action == "plan":
         record.write(args.manifest, record.encoded(proposed))
         record.write(args.manifest.with_suffix(".diff"), record.difference(previous, proposed).encode())
-        print("Deployment manifest and non-secret diff are ready for review.")
+        record.write(args.manifest.with_suffix(".md"), record.summary_markdown(previous, proposed).encode())
+        print("Deployment manifest, diff and Markdown summary are ready for review.")
     else:
         if not args.record:
             raise ValueError("apply requires --record for the successful deployment inputs")
@@ -136,6 +137,17 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
+    except KeyError as error:
+        key = error.args[0] if error.args else ""
+        if key in {"GITHUB_SHA", "ENDERPIN_VAULT", "ENDERPIN_VAULT_PASSWORD"}:
+            sys.exit(f"Deployment failed: required environment variable {key} is not set.")
+        sys.exit("Deployment failed; check the non-secret inputs and controller configuration.")
+    except FileNotFoundError:
+        sys.exit("Deployment failed: a required input file or controller executable was not found.")
+    except PermissionError:
+        sys.exit("Deployment failed: permission denied accessing deployment files or state directory.")
+    except json.JSONDecodeError:
+        sys.exit("Deployment failed: could not parse JSON manifest or previous record.")
     except Exception:
         # Do not print exception chains: parsers and tools may embed credential values.
         sys.exit("Deployment failed; check the non-secret inputs and controller configuration.")

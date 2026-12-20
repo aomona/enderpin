@@ -71,15 +71,19 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn shared_file_hashes(&self, side: &str) -> Result<BTreeMap<String, String>> {
+    pub(crate) fn shared_file_hashes(
+        root: &Path,
+        manifest: &Manifest,
+        side: &str,
+    ) -> Result<BTreeMap<String, String>> {
         let mut hashes = BTreeMap::new();
         // Include both current inputs and previously installed files awaiting removal.
         let state_path = format!(".enderpin/{}/state.toml", side);
-        let state: Option<InstalledState> = storage::read_optional(&self.root, &state_path)?
+        let state: Option<InstalledState> = storage::read_optional(root, &state_path)?
             .map(|text| toml::from_str(&text))
             .transpose()?;
         let mut paths: std::collections::BTreeSet<_> =
-            shared_files(&self.root, side, &self.manifest.target(side)?.file_groups)?
+            shared_files(root, side, &manifest.target(side)?.file_groups)?
                 .into_keys()
                 .collect();
         if let Some(state) = state {
@@ -92,7 +96,7 @@ impl Workspace {
                 path.starts_with(&format!("{}/", game_directory(side))),
                 "shared state contains a different target"
             );
-            let file = storage::safe_path(&self.root, &path)?;
+            let file = storage::safe_path(root, &path)?;
             if file.try_exists()? {
                 hashes.insert(path, storage::hash_file(&file)?.0);
             }
@@ -105,50 +109,23 @@ impl Workspace {
         sides: &[&str],
         options: SyncOptions,
         update: bool,
+        progress: impl FnMut(&str, &str),
+    ) -> Result<BTreeMap<String, crate::runtime::PreparedRuntime>> {
+        self.prepare_runtime_for(self.manifest.clone(), sides, options, update, progress)
+    }
+
+    /// Keep edits pending until downloads and planning succeed. apply commits
+    /// the new manifest together with the lock and installed files.
+    pub fn prepare_runtime_for(
+        &mut self,
+        manifest: Manifest,
+        sides: &[&str],
+        options: SyncOptions,
+        update: bool,
         mut progress: impl FnMut(&str, &str),
     ) -> Result<BTreeMap<String, crate::runtime::PreparedRuntime>> {
-        let manifest = self.manifest.clone();
-        manifest.validate()?;
-        ensure!(!sides.is_empty(), "select at least one target");
-        ensure!(
-            !(options.locked && options.update),
-            "locked and update cannot be combined"
-        );
-        // Demo only changes runtime inspection; planning and commit retain the shared permissions.
-        let mut runtime_manifest = manifest.clone();
-        for &side in sides {
-            if options.demo {
-                runtime_manifest
-                    .target_mut(side)?
-                    .permissions
-                    .get_or_insert_with(Default::default)
-                    .account_authentication = false;
-            }
-            crate::runtime::preflight(&runtime_manifest.target(side)?, None)?;
-        }
-        let mut lock = self.lockfile.clone();
         let mut prepared = BTreeMap::new();
-        for &side in sides {
-            manifest.target(side)?;
-            let previous = lock.runtimes.get(side);
-            if options.locked || options.offline {
-                ensure!(!update, "cannot update runtimes with --locked or --offline");
-                ensure!(
-                    previous.is_some_and(|runtime| crate::runtime::RuntimeLock::fingerprint(
-                        &manifest, side
-                    )
-                    .is_ok_and(|fp| fp == runtime.fingerprint)),
-                    "{} runtime is not locked or configuration changed; run enderpin sync --target {} first",
-                    side,
-                    side
-                );
-            }
-            let runtime =
-                crate::runtime::resolve(&runtime_manifest, side, previous, update, &self.cache)?;
-            lock.runtimes.insert(side.into(), runtime);
-        }
-        let packages = self.plan(&manifest, sides, options)?;
-        lock.targets = packages.targets;
+        let lock = self.resolver().resolve(&manifest, sides, options, update)?;
         for &side in sides {
             let ready = crate::runtime::prepare(
                 &lock.runtimes[side],
@@ -250,6 +227,25 @@ impl Workspace {
             ],
         )
     }
+    pub fn save_manifest(&mut self, manifest: Manifest) -> Result<()> {
+        manifest.validate()?;
+        ensure!(
+            storage::read_optional(&self.root, "enderpin.toml")?.as_deref()
+                == Some(&self.original_manifest),
+            "enderpin.toml changed while planning; retry"
+        );
+        let text = manifest.to_toml()?;
+        storage::commit(
+            &self.root,
+            vec![Change {
+                path: "enderpin.toml".into(),
+                content: Content::Bytes(text.clone().into_bytes()),
+            }],
+        )?;
+        self.original_manifest = text;
+        self.manifest = manifest;
+        Ok(())
+    }
     pub fn ensure_layout(&self, names: &[&str]) -> Result<()> {
         for &name in names {
             let target = self.manifest.target(name)?;
@@ -315,42 +311,14 @@ impl Workspace {
         sides: &[&str],
         options: SyncOptions,
     ) -> Result<Lockfile> {
-        manifest.validate()?;
-        ensure!(!sides.is_empty(), "select at least one target");
-        ensure!(
-            !(options.locked && options.update),
-            "locked and update cannot be combined"
-        );
-        let mut lock = self.lockfile.clone();
-        for &side in sides {
-            manifest.target(side)?;
-            let fingerprint = manifest.fingerprint(side)?;
-            let previous = self.lockfile.targets.get(side);
-            let matches = previous.is_some_and(|old| old.fingerprint == fingerprint);
-            if options.locked || options.offline {
-                ensure!(
-                    matches,
-                    "{} configuration differs from the lock; run sync or lock without --locked/--offline",
-                    side
-                );
-            }
-            if matches && !options.update {
-                continue;
-            }
-            ensure!(!options.offline, "cannot update in offline mode");
-            let resolved = resolver::resolve(
-                manifest,
-                side,
-                previous,
-                options.update,
-                &mut self.registry,
-                &self.cache,
-            )
-            .with_context(|| format!("resolving {}", side))?;
-            lock.targets.insert(side.into(), resolved);
+        self.resolver().plan(manifest, sides, options)
+    }
+    fn resolver(&mut self) -> LockResolver<'_> {
+        LockResolver {
+            lockfile: &self.lockfile,
+            registry: &mut self.registry,
+            cache: &self.cache,
         }
-        lock.validate()?;
-        Ok(lock)
     }
     pub fn sync(
         &mut self,
@@ -385,142 +353,15 @@ impl Workspace {
             storage::read_optional(&self.root, "enderpin.lock")? == self.original_lock,
             "enderpin.lock changed while planning; retry"
         );
-        let ignores = if options.no_ignore {
-            String::new()
-        } else {
-            storage::read_optional(&self.root, ".enderpinignore")?.unwrap_or_default()
-        };
-        let mut report = SyncReport {
-            targets: sides.iter().map(|s| (*s).to_owned()).collect(),
-            ..Default::default()
-        };
-        let mut changes = vec![];
-        for &side in sides {
-            manifest.target(side)?;
-            let target = lock.targets.get(side).context("target is not locked")?;
-            ensure!(
-                target.fingerprint == manifest.fingerprint(side)?,
-                "plan does not match {} configuration",
-                side
-            );
-            let desired = target.effective(&parse_ignores(&ignores, side)?)?;
-            if options.lock_only {
-                continue;
-            }
-            storage::directory(&self.root, &game_directory(side))?;
-            let state_path = format!(".enderpin/{}/state.toml", side);
-            let old: InstalledState = storage::read_optional(&self.root, &state_path)?
-                .map(|s| toml::from_str(&s))
-                .transpose()
-                .context("invalid installed state")?
-                .unwrap_or(InstalledState {
-                    format: FORMAT,
-                    files: BTreeMap::new(),
-                    shared: BTreeMap::new(),
-                });
-            ensure!(old.format == FORMAT, "unsupported installed state format");
-            let mut actual = BTreeMap::new();
-            for (path, record) in &old.files {
-                storage::valid_destination(path)?;
-                ensure!(
-                    path.starts_with(&format!("{}/", game_directory(side))),
-                    "installed state contains a different target"
-                );
-                validate_hash(&record.sha512)?;
-                let file = storage::safe_path(&self.root, path)?;
-                if file.try_exists()? {
-                    let hash = storage::hash_file(&file)?;
-                    ensure!(
-                        options.restore || hash == (record.sha512.clone(), record.size),
-                        "managed file was modified: {path}; use restore explicitly to discard local changes"
-                    );
-                    actual.insert(path.clone(), hash);
-                }
-            }
-            let mut state = InstalledState {
-                format: FORMAT,
-                files: BTreeMap::new(),
-                shared: BTreeMap::new(),
-            };
-            let shared = shared_files(&self.root, side, &manifest.target(side)?.file_groups)?;
-            for package in &desired {
-                let path = package.relative_path(side);
-                ensure!(
-                    !shared
-                        .keys()
-                        .chain(old.shared.keys())
-                        .any(|shared| paths_overlap(shared, &path)),
-                    "shared file collides with a managed package: {}",
-                    package.relative_path(side)
-                );
-            }
-            state.shared = sync_shared(
-                &self.root,
-                side,
-                &old.shared,
-                &old.files,
-                shared,
-                options.restore,
-                &mut changes,
-                &mut report,
-            )?;
-            // Preflight the complete target before acquiring any files for it.
-            for p in &desired {
-                let path = p.relative_path(side);
-                let exists = storage::safe_path(&self.root, &path)?.try_exists()?;
-                ensure!(
-                    !exists || old.files.contains_key(&path),
-                    "unmanaged filename collision: {path}"
-                );
-            }
-            for p in desired {
-                let path = p.relative_path(side);
-                if actual.get(&path) == Some(&(p.sha512.clone(), p.size)) {
-                    report.unchanged.push(path.clone());
-                } else {
-                    progress(Progress {
-                        target: side.into(),
-                        package: p.name.clone(),
-                        action: "acquire",
-                    });
-                    let cached = self
-                        .cache
-                        .acquire(&p, options.offline)
-                        .with_context(|| format!("acquiring {}", p.name))?;
-                    changes.push(Change {
-                        path: path.clone(),
-                        content: Content::File {
-                            path: cached,
-                            sha512: p.sha512.clone(),
-                        },
-                    });
-                    report.added.push(path.clone());
-                }
-                state.files.insert(
-                    path,
-                    InstalledFile {
-                        sha512: p.sha512,
-                        size: p.size,
-                    },
-                );
-            }
-            for path in old.files.keys() {
-                if !state.files.contains_key(path) && actual.contains_key(path) {
-                    changes.push(Change {
-                        path: path.clone(),
-                        content: Content::Delete,
-                    });
-                    report.removed.push(path.clone());
-                }
-            }
-            let new_state = toml::to_string_pretty(&state)?;
-            if storage::read_optional(&self.root, &state_path)?.as_deref() != Some(&new_state) {
-                changes.push(Change {
-                    path: state_path,
-                    content: Content::Bytes(new_state.into_bytes()),
-                });
-            }
-        }
+        let (mut report, mut changes) = plan_files(
+            &self.root,
+            &manifest,
+            &lock,
+            sides,
+            options,
+            Some(&self.cache),
+            &mut progress,
+        )?;
         // Preserve a user's TOML formatting/comments unless this operation edits its meaning.
         let manifest_text = if serde_json::to_vec(&manifest)? == serde_json::to_vec(&self.manifest)?
         {
@@ -553,8 +394,371 @@ impl Workspace {
     }
 }
 
+struct LockResolver<'a> {
+    lockfile: &'a Lockfile,
+    registry: &'a mut Modrinth,
+    cache: &'a Cache,
+}
+impl LockResolver<'_> {
+    fn resolve(
+        &mut self,
+        manifest: &Manifest,
+        sides: &[&str],
+        options: SyncOptions,
+        update: bool,
+    ) -> Result<Lockfile> {
+        manifest.validate()?;
+        ensure!(!sides.is_empty(), "select at least one target");
+        ensure!(
+            !(options.locked && options.update),
+            "locked and update cannot be combined"
+        );
+        // Demo only changes runtime inspection; planning and commit retain the shared permissions.
+        let mut runtime_manifest = manifest.clone();
+        for &side in sides {
+            if options.demo {
+                runtime_manifest
+                    .target_mut(side)?
+                    .permissions
+                    .get_or_insert_with(Default::default)
+                    .account_authentication = false;
+            }
+            crate::runtime::preflight(&runtime_manifest.target(side)?, None)?;
+        }
+        let mut lock = self.lockfile.clone();
+        for &side in sides {
+            manifest.target(side)?;
+            let previous = lock.runtimes.get(side);
+            if options.locked || options.offline {
+                ensure!(!update, "cannot update runtimes with --locked or --offline");
+                ensure!(
+                    previous.is_some_and(|runtime| crate::runtime::RuntimeLock::fingerprint(
+                        manifest, side
+                    )
+                    .is_ok_and(|fp| fp == runtime.fingerprint)),
+                    "{} runtime is not locked or configuration changed; run enderpin sync --target {} first",
+                    side,
+                    side
+                );
+            }
+            let runtime =
+                crate::runtime::resolve(&runtime_manifest, side, previous, update, self.cache)?;
+            lock.runtimes.insert(side.into(), runtime);
+        }
+        let packages = self.plan(manifest, sides, options)?;
+        lock.targets = packages.targets;
+        Ok(lock)
+    }
+    fn plan(
+        &mut self,
+        manifest: &Manifest,
+        sides: &[&str],
+        options: SyncOptions,
+    ) -> Result<Lockfile> {
+        manifest.validate()?;
+        ensure!(!sides.is_empty(), "select at least one target");
+        ensure!(
+            !(options.locked && options.update),
+            "locked and update cannot be combined"
+        );
+        let mut lock = self.lockfile.clone();
+        for &side in sides {
+            manifest.target(side)?;
+            let fingerprint = manifest.fingerprint(side)?;
+            let previous = self.lockfile.targets.get(side);
+            let matches = previous.is_some_and(|old| old.fingerprint == fingerprint);
+            if options.locked || options.offline {
+                ensure!(
+                    matches,
+                    "{} configuration differs from the lock; run sync or lock without --locked/--offline",
+                    side
+                );
+            }
+            if matches && !options.update {
+                continue;
+            }
+            ensure!(!options.offline, "cannot update in offline mode");
+            let resolved = resolver::resolve(
+                manifest,
+                side,
+                previous,
+                options.update,
+                self.registry,
+                self.cache,
+            )
+            .with_context(|| format!("resolving {}", side))?;
+            lock.targets.insert(side.into(), resolved);
+        }
+        lock.validate()?;
+        Ok(lock)
+    }
+}
+
+// Without an installation cache, only inspect the tree. No directories,
+// transaction journals, or package downloads are needed to compare files.
+fn plan_files(
+    root: &Path,
+    manifest: &Manifest,
+    lock: &Lockfile,
+    sides: &[&str],
+    options: SyncOptions,
+    cache: Option<&Cache>,
+    mut progress: impl FnMut(Progress),
+) -> Result<(SyncReport, Vec<Change>)> {
+    let ignores = if options.no_ignore {
+        String::new()
+    } else {
+        storage::read_optional(root, ".enderpinignore")?.unwrap_or_default()
+    };
+    let mut report = SyncReport {
+        targets: sides.iter().map(|s| (*s).to_owned()).collect(),
+        ..Default::default()
+    };
+    let mut changes = vec![];
+    for &side in sides {
+        manifest.target(side)?;
+        let target = lock.targets.get(side).context("target is not locked")?;
+        ensure!(
+            target.fingerprint == manifest.fingerprint(side)?,
+            "plan does not match {} configuration",
+            side
+        );
+        let desired = target.effective(&parse_ignores(&ignores, side)?)?;
+        if options.lock_only {
+            continue;
+        }
+        if cache.is_some() {
+            storage::directory(root, &game_directory(side))?;
+        }
+        let state_path = format!(".enderpin/{}/state.toml", side);
+        let old: InstalledState = storage::read_optional(root, &state_path)?
+            .map(|s| toml::from_str(&s))
+            .transpose()
+            .context("invalid installed state")?
+            .unwrap_or(InstalledState {
+                format: FORMAT,
+                files: BTreeMap::new(),
+                shared: BTreeMap::new(),
+            });
+        ensure!(old.format == FORMAT, "unsupported installed state format");
+        let mut actual = BTreeMap::new();
+        for (path, record) in &old.files {
+            storage::valid_destination(path)?;
+            ensure!(
+                path.starts_with(&format!("{}/", game_directory(side))),
+                "installed state contains a different target"
+            );
+            validate_hash(&record.sha512)?;
+            let file = storage::safe_path(root, path)?;
+            if file.try_exists()? {
+                let hash = storage::hash_file(&file)?;
+                ensure!(
+                    options.restore || hash == (record.sha512.clone(), record.size),
+                    "managed file was modified: {path}; use restore explicitly to discard local changes"
+                );
+                actual.insert(path.clone(), hash);
+            }
+        }
+        let mut state = InstalledState {
+            format: FORMAT,
+            files: BTreeMap::new(),
+            shared: BTreeMap::new(),
+        };
+        let shared = shared_files(root, side, &manifest.target(side)?.file_groups)?;
+        for package in &desired {
+            let path = package.relative_path(side);
+            ensure!(
+                !shared
+                    .keys()
+                    .chain(old.shared.keys())
+                    .any(|shared| paths_overlap(shared, &path)),
+                "shared file collides with a managed package: {}",
+                package.relative_path(side)
+            );
+        }
+        state.shared = sync_shared(
+            root,
+            side,
+            &old.shared,
+            &old.files,
+            shared,
+            options.restore,
+            &mut changes,
+            &mut report,
+        )?;
+        // Preflight the complete target before acquiring any files for it.
+        for p in &desired {
+            let path = p.relative_path(side);
+            let exists = storage::safe_path(root, &path)?.try_exists()?;
+            ensure!(
+                !exists || old.files.contains_key(&path),
+                "unmanaged filename collision: {path}"
+            );
+        }
+        for p in desired {
+            let path = p.relative_path(side);
+            if actual.get(&path) == Some(&(p.sha512.clone(), p.size)) {
+                report.unchanged.push(path.clone());
+            } else {
+                if let Some(cache) = cache {
+                    progress(Progress {
+                        target: side.into(),
+                        package: p.name.clone(),
+                        action: "acquire",
+                    });
+                    let cached = cache
+                        .acquire(&p, options.offline)
+                        .with_context(|| format!("acquiring {}", p.name))?;
+                    changes.push(Change {
+                        path: path.clone(),
+                        content: Content::File {
+                            path: cached,
+                            sha512: p.sha512.clone(),
+                        },
+                    });
+                }
+                report.added.push(path.clone());
+            }
+            state.files.insert(
+                path,
+                InstalledFile {
+                    sha512: p.sha512,
+                    size: p.size,
+                },
+            );
+        }
+        for path in old.files.keys() {
+            if !state.files.contains_key(path) && actual.contains_key(path) {
+                changes.push(Change {
+                    path: path.clone(),
+                    content: Content::Delete,
+                });
+                report.removed.push(path.clone());
+            }
+        }
+        let new_state = toml::to_string_pretty(&state)?;
+        if storage::read_optional(root, &state_path)?.as_deref() != Some(&new_state) {
+            changes.push(Change {
+                path: state_path,
+                content: Content::Bytes(new_state.into_bytes()),
+            });
+        }
+    }
+    Ok((report, changes))
+}
+
+#[derive(Serialize)]
+pub struct SyncPreview {
+    pub dry_run: bool,
+    pub targets: Vec<String>,
+    pub added: Vec<String>,
+    pub modified: Vec<String>,
+    pub removed: Vec<String>,
+    pub unchanged: Vec<String>,
+    pub runtime_changes: Vec<String>,
+    pub package_lock_changes: Vec<String>,
+    pub state_changes: Vec<String>,
+    pub lock_updated: bool,
+}
+
+/// Resolve against a disposable cache. Never open a writable Workspace or recover
+/// a transaction during preview. This is a snapshot, not a reservation.
+pub fn preview_sync(
+    root: &Path,
+    manifest: &Manifest,
+    previous: &Lockfile,
+    sides: &[&str],
+    options: SyncOptions,
+) -> Result<SyncPreview> {
+    ensure!(
+        !storage::safe_path(root, ".enderpin/transaction")?.try_exists()?,
+        "pending transaction; run sync to recover before previewing"
+    );
+    let scratch = tempfile::tempdir()?;
+    let cache = Cache::open(scratch.path())?;
+    let mut registry = Modrinth::default();
+    let lock = LockResolver {
+        lockfile: previous,
+        registry: &mut registry,
+        cache: &cache,
+    }
+    .resolve(manifest, sides, options, false)?;
+    lock.validate()?;
+    let (report, changes) = plan_files(root, manifest, &lock, sides, options, None, |_| {})?;
+    let mut added = vec![];
+    let mut modified = vec![];
+    for path in report.added {
+        if storage::safe_path(root, &path)?.try_exists()? {
+            modified.push(path);
+        } else {
+            added.push(path);
+        }
+    }
+    let mut runtime_changes = vec![];
+    let mut package_lock_changes = vec![];
+    for &name in sides {
+        if serde_json::to_vec(&previous.runtimes.get(name))?
+            != serde_json::to_vec(&lock.runtimes.get(name))?
+        {
+            runtime_changes.push(name.to_owned());
+        }
+        if serde_json::to_vec(&previous.targets.get(name))?
+            != serde_json::to_vec(&lock.targets.get(name))?
+        {
+            package_lock_changes.push(name.to_owned());
+        }
+    }
+    let state_changes = changes
+        .into_iter()
+        .filter(|c| matches!(c.content, Content::Bytes(_)))
+        .map(|c| c.path)
+        .collect();
+    Ok(SyncPreview {
+        dry_run: true,
+        targets: report.targets,
+        added,
+        modified,
+        removed: report.removed,
+        unchanged: report.unchanged,
+        runtime_changes,
+        package_lock_changes,
+        state_changes,
+        lock_updated: storage::read_optional(root, "enderpin.lock")?.as_deref()
+            != Some(&toml::to_string_pretty(&lock)?),
+    })
+}
+
+/// Previously installed inputs that are no longer managed. A local edit blocks deletion.
+pub fn pending_removals(
+    root: &Path,
+    name: &str,
+    inputs: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, bool>> {
+    let mut removed = BTreeMap::new();
+    if let Some(text) = storage::read_optional(root, &format!(".enderpin/{name}/state.toml"))? {
+        let state: InstalledState = toml::from_str(&text)?;
+        ensure!(state.format == FORMAT, "unsupported installed state format");
+        for (path, record) in state.shared {
+            storage::valid_destination(&path)?;
+            ensure!(
+                path.starts_with(&format!("{}/", game_directory(name))),
+                "shared state contains a different target"
+            );
+            validate_hash(&record.sha512)?;
+            let file = storage::safe_path(root, &path)?;
+            if !inputs.contains_key(&path) && file.try_exists()? {
+                removed.insert(
+                    path,
+                    storage::hash_file(&file)? != (record.sha512, record.size),
+                );
+            }
+        }
+    }
+    Ok(removed)
+}
+
 /// Inspect the same file selection used by sync without exposing file contents or hashes.
-pub(crate) fn shared_file_inputs(
+pub fn shared_file_inputs(
     root: &Path,
     name: &str,
     groups: &[String],

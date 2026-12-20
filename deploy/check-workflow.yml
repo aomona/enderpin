@@ -1,0 +1,57 @@
+# Copy to .github/workflows/check.yml in your Minecraft workspace repository.
+# Runs on GitHub-hosted runners to validate PRs and show human-readable lock diffs
+# before changes are merged to main and deployed.
+name: Check Minecraft config
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify Enderpin config and locks
+        run: |
+          set -euo pipefail
+          if [ ! -x ./enderpinw ]; then
+            echo "Commit enderpinw (via \`enderpin wrapper\`) so CI and teammates use the same version." >&2
+            exit 1
+          fi
+          ./enderpinw config show --resolved --json > "$RUNNER_TEMP/resolved.json"
+          python3 - "$RUNNER_TEMP/resolved.json" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          failed = False
+          for name, cfg in sorted(doc["targets"].items()):
+              for diag in cfg.get("diagnostics", []):
+                  if diag.get("severity") == "error":
+                      print(f"::error::target {name}: {diag.get('code')}", file=sys.stderr)
+                      failed = True
+              for scope in ("packages", "runtime"):
+                  status = cfg["lock"][scope]["status"]
+                  if status != "current":
+                      print(f"::error::target {name}: {scope} lock is {status} (run enderpin sync --target {name} and commit enderpin.lock)", file=sys.stderr)
+                      failed = True
+          if failed:
+              sys.exit(1)
+          print(f"All {len(doc['targets'])} target(s) have current locks and no errors.")
+          PY
+      - name: Post lock diff summary
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "${BASE_SHA}:enderpin.lock" 2>/dev/null; then
+            git show "${BASE_SHA}:enderpin.lock" > "$RUNNER_TEMP/base.lock"
+            ./enderpinw diff --from "$RUNNER_TEMP/base.lock" --format markdown >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Enderpin lock diff" >> "$GITHUB_STEP_SUMMARY"
+            echo "New \`enderpin.lock\` added in this PR." >> "$GITHUB_STEP_SUMMARY"
+          fi

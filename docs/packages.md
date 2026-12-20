@@ -1,21 +1,23 @@
 # MODを追加・更新する
 
 ```sh
-enderpin init my-world --target all --minecraft 1.21.1 --loader fabric
+enderpin init my-world --minecraft 1.21.1 --loader fabric
 cd my-world
-enderpin add lithium --target all
+enderpin add lithium --target client
 enderpin add sodium --target client
 enderpin search iris
 enderpin list --target all
 enderpin sync --target all
 ```
 
-`--target client`が標準です。任意のターゲット名を指定でき、`--target all`は宣言された全対象へ直接追加します。共有宣言はmanifestの`groups.<名前>.packages`で編集してください。検索は一つの対象を指定します。
+`--target client`が標準です。この例はクライアント一つの構成です。複数ターゲットは[設定例](configuration.md)のように宣言し、`--target survival`などで対象を選びます。検索は一つの対象を指定します。
+
+`add --target all`は宣言された全対象へ直接追加します。FabricのMODをVelocityなどへも追加すると互換性検査で停止するため、対象を指定してください。複数対象で同じ宣言を使う場合は、manifestの`groups.<名前>.packages`に記述し、利用するターゲットやプロファイルの`groups`で選びます。
 
 別のPCではGitから構成・ロックを取得し、必要な対象だけを同期します。
 
 ```sh
-enderpin sync --target server --locked
+enderpin sync --target client --locked
 ```
 
 `--locked` は構成とロックの不一致を拒否します。通常の `sync` は手編集された構成を解決し、既存の固定版を維持します。最新版へ進める場合は `update` を使います。
@@ -41,11 +43,13 @@ URLは実在する公開ファイルに置き換えてください。種類は `
 ```text
 # このPCのクライアントだけ除外
 client:iris
-# 両側で除外
+# survivalだけ除外
+survival:example-server-mod
+# 全ターゲットで除外
 example-mod
 ```
 
-他の有効なパッケージの必須依存を除外すると停止します。`sync --no-ignore` は個人設定を適用しません。ロックは完全な共有構成を保持します。
+コロンの前は実行種別ではなくターゲット名です。他の有効なパッケージの必須依存を除外すると停止します。`sync --no-ignore` は個人設定を適用しません。ロックは完全な共有構成を保持します。
 
 
 ## 更新・削除する
@@ -55,4 +59,6 @@ enderpin update --target all
 enderpin remove sodium --target client
 ```
 
-`update` は選んだ対象のランタイムとModrinthパッケージを更新します。構成に明示したローダー版・Modrinth版ID・URLの固定内容は維持します。通常の `sync` は既存の固定版を維持します。依存されているパッケージは必要な限り残ります。更新後は差分を確認し、設定とロックを一緒にコミットしてください。
+`update` は選んだ対象のランタイムとModrinthパッケージを更新します。構成に明示したローダー版・Modrinth版ID・URLの固定内容は維持します。通常の `sync` は既存の固定版を維持します。更新後は差分を確認し、設定とロックを一緒にコミットしてください。
+
+`remove`にはmanifestのパッケージ名を指定します。対象の直接宣言を削除し、グループやプロファイルからも再導入されないよう、その対象の`disabled`に記録します。共有宣言やほかのターゲットは変更しません。ほかの有効なパッケージの必須依存を除外する操作は、保存せず停止します。直接宣言だけを外して依存として残す場合は、manifestの該当する`packages`から宣言を削除し、`disabled`に入れずに同期してください。

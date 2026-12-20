@@ -2,7 +2,7 @@
 
 Minecraftのクライアントとサーバーを、同じ設定で準備・共有するCLIです。
 
-Minecraft・Java・Fabric・MODのバージョンを固定して、別のPCでも同じ構成を再現します。共有する設定と、手元のワールドや個人設定を分けて管理できます。
+Minecraft・Java・Fabric・Paper・Velocity・MODのバージョンを固定して、別のPCでも同じ構成を再現します。format 4では、一つの構成で名前付きのクライアント・複数サーバー・プロキシを管理できます。
 
 ## 最初の一歩
 
@@ -20,11 +20,23 @@ enderpin run
 
 `init` は準備、`run` は起動です。クライアントのアカウント認証は既定で有効です。初回は `enderpin login` でログインしてください。アカウントなしで試す場合は `enderpin run --demo` を使います。
 
+## 複数のターゲットを管理する
+
+[設定例](configuration.md)のように`targets.client`・`targets.survival`・`targets.creative`・`targets.proxy`を一つの`enderpin.toml`に宣言します。
+
+```sh
+enderpin init --target all --no-interactive
+enderpin run --target survival --accept-eula
+```
+
+`--target`は宣言した名前を選びます。サーバーの`--accept-eula`は[Minecraft EULA](https://aka.ms/MinecraftEULA)に同意した場合だけ指定してください。共通の起動設定には`profiles`、パッケージ共有には`groups`、設定ファイル共有には`file_groups`を使います。詳しくは[初期セットアップ](setup.md)と[ファイル構成](workspace.md)を参照してください。
+
 ## やりたいことから探す
 
 | やりたいこと | 読むページ |
 | --- | --- |
 | MODを追加・更新・除外する | [MODを管理する](packages.md) |
+| 複数サーバーの設定をまとめる | [ターゲット・プロファイル・グループ](configuration.md) |
 | 共通設定と個人設定を分ける | [ファイル構成と共有設定](workspace.md) |
 | 友人や別のPCと同じ構成を使う | [別のPCと共有する](sharing.md) |
 | ゲームの通信や書き込みを制限する | [権限とサンドボックス](sandbox.md) |
@@ -41,6 +53,6 @@ enderpin run
 
 ## このドキュメントの対象
 
-v0.2.0以降の `format = 4` を説明しています。v0.1.8以前はformat 3のため、更新前に[移行手順](migration.md)を確認してください。
+Enderpin v0.2.0の構成形式 `format = 4` を説明しています。「v4」はCLIのバージョン番号ではありません。v0.1.8以前の環境は旧形式のため、更新前に[移行手順](migration.md)を確認してください。
 
-主にVanillaとFabricを対象としています。対応OSや未検証の動作は [対応環境と制限](platforms.md)、実行済みのテストは [検証記録](verification.md) にまとめています。
+Vanilla・Fabricのクライアントとサーバー、Paperサーバー、Velocityプロキシを扱います。対応OSや未検証の動作は [対応環境と制限](platforms.md)、実行済みのテストは [検証記録](verification.md) にまとめています。

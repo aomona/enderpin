@@ -199,3 +199,39 @@ fn initial_config_preserves_native_inputs_and_refuses_unmanaged_runtime_configs(
     );
     Ok(())
 }
+
+#[test]
+fn adding_target_commits_manifest_and_lock_then_resyncs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cache = tempfile::tempdir()?;
+    Workspace::init(root.path(), "1.21.1".into())?;
+    let mut ws = Workspace::open(root.path(), cache.path())?;
+    let mut proposed = ws.manifest.clone();
+    proposed
+        .targets
+        .insert("creative".into(), proposed.targets["server"].clone());
+    let sides = ["creative"];
+    // Exercise the same apply boundary as prepare_runtime_for, without fetching Java.
+    let options = SyncOptions::default();
+    let lock = ws.plan(&proposed, &sides, options)?;
+    ws.apply(proposed, lock, &sides, options, |_| {})?;
+    ws.ensure_layout(&sides)?;
+    ws.sync(
+        ws.manifest.clone(),
+        &sides,
+        SyncOptions {
+            locked: true,
+            offline: true,
+            ..Default::default()
+        },
+        |_| {},
+    )?;
+    drop(ws);
+    let saved = Workspace::open(root.path(), cache.path())?;
+    assert_eq!(
+        saved.lockfile.targets["creative"].fingerprint,
+        saved.manifest.fingerprint("creative")?
+    );
+    assert!(root.path().join("creative/run").is_dir());
+    Ok(())
+}

@@ -3,12 +3,14 @@ Description=Enderpin {{ instance.name }}
 Requires=enderpin-firewall.service
 After=network-online.target enderpin-firewall.service
 Wants=network-online.target
+{% if instance.integration | default('none') == 'velocity' or instance.require_vpn | default(false) %}
 {% if inventory_hostname in groups.get('vpn_clients', []) %}
 Requires=openvpn-client@enderpin.service
 After=openvpn-client@enderpin.service
 {% elif inventory_hostname in groups.get('vpn_gateway', []) %}
 Requires=openvpn-server@enderpin.service
 After=openvpn-server@enderpin.service
+{% endif %}
 {% endif %}
 
 [Service]

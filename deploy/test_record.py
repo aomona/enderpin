@@ -213,6 +213,32 @@ class RecordTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cd.main(["apply", *args, "--record", str(previous)])
 
+    def test_summary_markdown_is_readable_and_redacted(self):
+        before = {
+            "source_commit": "0" * 40,
+            "hosts": {"arm": {"targets": [{"instance": "survival", "target": "survival", "runtime": "fabric", "launch": {"memory_mib": 2048}, "integration": "none"}]}},
+            "generated_configuration": {"templates": {"deploy/ansible/templates/a.j2": "1" * 64}},
+        }
+        after = {
+            "source_commit": "a" * 40,
+            "configuration": {"revision": "a" * 40},
+            "secrets": {"reference": "github:ENDERPIN_VAULT", "revision": "rev-2"},
+            "manage_vpn": False,
+            "hosts": {"arm": {"targets": [
+                {"instance": "survival", "target": "survival", "runtime": "fabric", "launch": {"memory_mib": 4096}, "integration": "none"},
+                {"instance": "creative", "target": "creative", "runtime": "fabric", "launch": {"memory_mib": 3072}, "integration": "none"},
+            ]}},
+            "generated_configuration": {"templates": {"deploy/ansible/templates/a.j2": "2" * 64}},
+        }
+        md = record.summary_markdown(before, after)
+        self.assertIn("`survival`", md)
+        self.assertIn("Changed", md)
+        self.assertIn("`creative`", md)
+        self.assertIn("Added", md)
+        self.assertIn("4096 MiB", md)
+        self.assertIn("deploy/ansible/templates/a.j2", md)
+        self.assertNotIn(self.secret, md)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 
 非秘密inventoryの版管理、固定バイナリ、適用前のmanifest/diffレビューは[デプロイ入力のレビューと記録](deployment-review.md)を参照してください。
 
-一つのmanifestに名前付きターゲットを宣言し、Ansible inventoryのworkspaceとtargetで配布対象・配置先を指定します。VelocityとPaper/Fabricを同じホストにも別ホストにも配置できます。OSはDebian 12以降またはUbuntu 24.04以降のsystemd環境を対象としたテンプレートです。ハードウェアやクラウド事業者は固定しません。
+一つのmanifestに名前付きターゲットを宣言し、Ansible inventoryのworkspaceとtargetで配布対象・配置先を指定します。VelocityとPaper/Fabricを同じホストにも別ホストにも配置できます。OSはDebian 12以降・Ubuntu 24.04以降、およびRedHat系（Oracle Linux 9等）のsystemd環境を対象としたテンプレートです。ハードウェアやクラウド事業者は固定しません。
 
 ## リポジトリとバージョン
 
@@ -126,7 +126,7 @@ VPNはTUN/UDPで、LAN全体の経路やデフォルトルートを変更しま�
 
 [デプロイ入力のレビューと記録](deployment-review.md)に従って、コミット済みinventoryから `deploy/cd.py plan` でmanifest/diffを作り、レビュー後に `deploy/cd.py apply` で適用します。バイナリとcontroller用inspectorはrelease/build識別子と実行ファイルのSHA-256で固定してください。
 
-`deploy/github-actions.yml`を設定リポジトリの`.github/workflows/deploy.yml`にコピーします。既定の配布ブランチは`deploy`です。専用self-hosted runnerには`enderpin-cd`ラベル、SSHの認証・known_hosts、永続PKIと配布記録ディレクトリ、固定したバイナリを用意します。
+`deploy/github-actions.yml`を設定リポジトリの`.github/workflows/deploy.yml`にコピーします。既定の配布ブランチは`main`で、`README.md`・`docs/**`・`client/**`・`.gitignore`だけの変更では再配布しません。`plan`ジョブは`manifest.md`を`$GITHUB_STEP_SUMMARY`へ出力するため、レビュー画面からそのまま変更内容を確認できます。PRごとのロック検証・差分サマリー表示には`deploy/check-workflow.yml`も`.github/workflows/check.yml`へコピーできます。専用self-hosted runnerには`enderpin-cd`ラベル、SSHの認証・known_hosts、永続PKIと配布記録ディレクトリ、固定したバイナリを用意します。
 
 inventory全文をGitHub Secretsに保存する旧 `ENDERPIN_INVENTORY` は使いません。非秘密inventoryをGitで版管理し、Secretsには `ENDERPIN_VAULT` と `ENDERPIN_VAULT_PASSWORD` だけを設定します。Repository variable `ENDERPIN_SECRET_REVISION` は秘密のローテーションごとに更新します。VPNも対象にする場合は `ENDERPIN_MANAGE_VPN=true` を設定します。`minecraft-production` Environmentにrequired reviewersを設定し、plan artifactを確認してからapplyを承認します。
 
@@ -163,7 +163,7 @@ inventory全文をGitHub Secretsに保存する旧 `ENDERPIN_INVENTORY` は使�
 
 ## 復旧と検証範囲
 
-バックアップは`<enderpin_root>/<instance>/backups/`に残り、自動削除しません。ディスク使用量を管理してください。秘密情報を含むため、instance専用のprivateディレクトリで保管します。復旧するときは対象サービスを停止し、空の退避先でtarの内容を確認してからworkspaceを戻します。Minecraft版を戻す場合のワールド互換性は自動判定しません。
+バックアップは`<enderpin_root>/<instance>/backups/`に残り、既定では自動削除しません。`inventory.yml`で`enderpin_backup_keep: 5`のように正の整数を指定すると、最新N世代だけを残して古い`.tar.gz`を整理できます。秘密情報を含むため、instance専用のprivateディレクトリで保管します。復旧するときは対象サービスを停止し、空の退避先でtarの内容を確認してからworkspaceを戻します。Minecraft版を戻す場合のワールド互換性は自動判定しません。
 
 Enderpinの`--offline`はEnderpinの固定済み入力の準備に適用します。Paperの初回起動時のbootstrapやプラグイン自身の通信まで無効にする指定ではありません。ゲームのネットワーク権限は通常どおりsandboxで制御します。
 

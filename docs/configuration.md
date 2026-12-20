@@ -14,6 +14,7 @@ type = "server"
 loader = "fabric"
 loader_version = "0.19.5"
 groups = ["common"]
+file_groups = ["backend"]
 jvm_args = ["-XX:+UseZGC"]
 memory_mib = 4096
 
@@ -40,6 +41,15 @@ memory_mib = 512
 
 版は記法の例で、最新版を意味しません。`type`は`client`・`server`・`proxy`。`proxy`はVelocity用です。`--target survival`は名前を選び、`--target all`は宣言された全ターゲットを選びます。省略時は`client`を選択し、存在しなければエラーです。`run`と`permissions`は一つの名前だけを受け付けます。
 
+| 設定 | 役割 |
+| --- | --- |
+| `targets.<名前>` | 実行する対象。`<名前>/files/`と`<名前>/run/`を持つ |
+| `profiles.<名前>` | 起動設定のひな形。ターゲットの`profile`で一つ選択 |
+| `groups.<名前>.packages` | 共通パッケージ。ターゲットやプロファイルの`groups`で選択 |
+| `file_groups = ["backend"]` | `shared/backend/files/`を共有入力にする指定。`groups`とは独立 |
+
+この例ではsurvivalとcreativeだけが`shared/backend/files/`を使います。ディレクトリを置くだけでは共有されません。[ファイルの優先順位と同期](workspace.md)も参照してください。
+
 ## 設定の境界
 
 Enderpinが扱うのは実行種別、Minecraft・ローダーの版、パッケージ、メモリ、JVM引数、共有元と権限です。`server.properties`、`velocity.toml`、MOD・プラグインの設定は各ターゲットの`files/`に元の形式で置きます。ポート・ゲームモード・接続先をmanifestへ重複して書きません。任意の設定本文の埋め込み、文字列展開、シェルコマンド、条件式はありません。
@@ -59,6 +69,8 @@ Enderpinが扱うのは実行種別、Minecraft・ローダーの版、パッケ
 グループのパッケージは配布元のクライアント／サーバー情報に従って選択します。直接の`packages`指定や`enabled`は環境情報の判定を上書きしますが、ローダー互換性と必須依存は常に検証します。`disabled`は導入を除外し、必須依存を欠く場合は停止します。
 
 `add --target all`は各ターゲットへ直接追加します。共有宣言にしたい場合はmanifestの`groups`を編集します。`remove`は対象の直接宣言を削除し、共有・プロファイルから再導入されないよう対象の`disabled`に記録します。ほかの対象や共有宣言は変更しません。
+
+除外したパッケージがほかの有効なパッケージの必須依存なら、`remove`は変更を保存せず停止します。依存されるパッケージを残す場合は直接宣言だけをmanifestから削除し、`disabled`には入れずに同期してください。
 
 ## パッケージと起動条件 {#jvm-options}
 

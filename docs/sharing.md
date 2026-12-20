@@ -1,6 +1,6 @@
 # 別のPCと共有する
 
-同じMODと設定を再現するには、構成・ロック・共有ファイルをGitへ保存します。ワールドや個人の認証情報は共有しません。
+同じMODと設定を再現するには、構成・ロック・共有ファイルをGitへ保存します。ワールドや個人の認証情報は共有しません。以下は`client`と`survival`を宣言した構成の例です。名前は自身の[ターゲット設定](configuration.md)に合わせてください。
 
 ## 共有元で準備する
 
@@ -10,7 +10,7 @@
 enderpin sync --target all
 ```
 
-共有したいMOD設定などを `shared/common/files/`、`client/files/`、`server/files/` に置き、共有元は対象の`file_groups = ["common"]`で選択して反映を確認します。
+共有したいMOD設定などを `shared/common/files/`、`client/files/`、`survival/files/` に置きます。`shared/common/files/`を使う対象には`file_groups = ["common"]`を指定して反映を確認します。パッケージの`groups = ["common"]`だけではファイルを共有しません。
 
 ```sh
 enderpin sync --target all --locked
@@ -19,7 +19,7 @@ enderpin sync --target all --locked
 Gitへ追加するのはmanifest・lockと各対象の`files/`、選択された`shared/`です。
 
 ```sh
-git add enderpin.toml enderpin.lock client/files/ survival/files/ .gitignore
+git add enderpin.toml enderpin.lock client/files/ survival/files/ shared/common/files/ .gitignore
 git commit -m "Pin Minecraft workspace"
 ```
 
@@ -27,7 +27,7 @@ git commit -m "Pin Minecraft workspace"
 
 ## 別のPCで再現する
 
-リポジトリをcloneし、そのディレクトリで必要な側だけ準備します。format 4対応のEnderpinを使用します。
+リポジトリをcloneし、そのディレクトリで必要なターゲットだけ準備します。format 4対応のEnderpinを使用します。
 
 ```sh
 # クライアントを使うPC
@@ -37,8 +37,8 @@ enderpin run --target client
 
 ```sh
 # サーバーを動かすPC
-enderpin sync --target server --locked
-enderpin run --target server --accept-eula
+enderpin sync --target survival --locked
+enderpin run --target survival --accept-eula
 ```
 
 サーバーのコマンドは [Minecraft EULA](https://aka.ms/MinecraftEULA) に同意した場合のみ実行してください。権限の承認・外部フォルダ・アカウントのログインはPCごとに設定します。共有元の承認は引き継ぎません。
@@ -61,4 +61,4 @@ enderpin sync --target client --locked --offline
 
 ## ワールドは別にバックアップする
 
-構成のGit履歴から、ワールドの進行状況は復元できません。ゲームを正常終了してから `client/run/saves/` や `server/run/world/` をバックアップしてください。サーバーの `level-name` を変えた場合は、そのワールドディレクトリも対象です。
+構成のGit履歴から、ワールドの進行状況は復元できません。ゲームを正常終了してから `client/run/saves/` や `survival/run/world/` をバックアップしてください。サーバーの `level-name` を変えた場合は、そのワールドディレクトリも対象です。

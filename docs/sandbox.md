@@ -1,15 +1,15 @@
 # サンドボックスの権限
 
-client / serverごとに、ゲーム全体へ許可する範囲を選びます。
+名前付きターゲットごとに、ゲームやプロキシ全体へ許可する範囲を選びます。
 すべてのMODが同じ許可を共有します。MODごとの権限宣言や、用途名を介したフォルダ割り当ては不要です。
 
 ## 試す
 
-セットアップ後、次のコマンドで編集します。
+セットアップ後、次のコマンドで編集します。`survival`は宣言済みのサーバー名の例です。`--target`の省略時は`client`があればそれを、なければ唯一のターゲットを選びます。候補が複数なら名前を指定してください。
 
 ```sh
 enderpin permissions
-enderpin permissions --target server
+enderpin permissions --target survival
 ```
 
 「Game permissions」で通信・ゲームフォルダの書き込み・クライアントのアカウント認証などを選び、
@@ -35,7 +35,7 @@ enderpin permissions revoke     # 承認を取り消す
 表示後と起動直前に内容を再確認します。起動直前は対象の実行ロックも保持します。
 実行中の承認・設定・外部フォルダ変更は、ゲームを停止してから行います。
 
-`init` はファイルを取得する初期セットアップです。起動も権限の自動承認も行いません。
+`init` はファイルの取得と[標準設定の生成](setup.md)を行います。通常のゲームセッションの起動や権限の自動承認は行いません。
 バニラの `run --no-sandbox` は明示的にOS制限を無効にします（設定には保存しません）。
 `--no-network` との併用はできません。Windowsでは子プロセス回収用のJob Objectを維持します。
 
@@ -55,7 +55,7 @@ GUIは `sandbox::permissions::plan` と `Local` を利用できます。
 ## 設定ファイル
 
 ゲーム設定は共有する `enderpin.toml`、承認と外部フォルダはPCごとの
-`.enderpin/<client|server>/permissions.toml` に保存します。ローカルの権限ファイルはGitで共有しません。
+`.enderpin/<名前>/permissions.toml` に保存します。権限は`targets.<名前>.permissions`に直接指定し、プロファイルからは継承できません。ローカルの権限ファイルはGitで共有しません。
 標準値は省略でき、Enderpinも変更された項目だけを書き出します。
 
 ```toml
@@ -65,10 +65,10 @@ account_authentication = false
 [targets.client.permissions.files]
 read_only = ["mods", "resourcepacks", "shaderpacks"]
 
-[targets.server.permissions]
+[targets.survival.permissions]
 network = false
 
-[targets.server.permissions.files]
+[targets.survival.permissions.files]
 game = "read-only"
 ```
 
@@ -83,9 +83,9 @@ game = "read-only"
 `plugins`, `world` から選びます。標準以外のサーバーワールド名は `world` の制限に含まれません。
 読み取り専用化はファイル内容の秘密化ではありません。読み取った内容を他の許可先へコピーできます。
 
-スキンは `.enderpin/client/cache/enderpin-assets/skins` に保存します。
+クライアントのスキンは `.enderpin/<名前>/cache/enderpin-assets/skins` に保存します。
 検証済みassetsは読み取り専用です。ゲーム全体の書き込みを止めても、許可済みスキンキャッシュは使えます。
-Linuxの描画キャッシュは `.enderpin/client/cache/graphics`、macOSはOSユーザーのJava Metalキャッシュです。
+Linuxの描画キャッシュは `.enderpin/<名前>/cache/graphics`、macOSはOSユーザーのJava Metalキャッシュです。
 macOSの描画キャッシュは同じOSユーザーの他のJavaアプリと共有されます。
 
 `run --no-network` は、その起動だけゲームの通信許可を狭めます。
@@ -106,9 +106,9 @@ enderpin permissions remove-folder /absolute/path/to/schematics         # 許可
 起動時にはランタイムとの重複も検査します。正規化した絶対パスを保存し、起動前に再検証します。
 MODのパス設定は自動変更しません。必要に応じてMOD側にも同じパスを指定してください。
 
-旧形式の `[targets.client.permissions.<mod>]` / `[targets.server.permissions.<mod>]`、ローカルの `[bindings]` は廃止しました。
-旧設定を使っている場合は該当のMOD宣言を削除し、古い `.enderpin/<client|server>/permissions.toml` を削除してから、
-編集画面で外部フォルダを指定し直して承認してください。JAR内の `enderpin.permissions.json` は読みません。
+MOD単位の権限宣言や、旧ローカル設定の`[bindings]`には対応していません。
+旧形式からは[移行手順](migration.md)に従い、新環境の編集画面で対象ごとに外部フォルダを指定し直して承認してください。
+JAR内の `enderpin.permissions.json` は読みません。
 
 ## OSで強制できる範囲
 
@@ -193,7 +193,7 @@ WindowsはSAPI、macOSはAVSpeechSynthesizer、Linuxは `/usr/bin/espeak-ng` を
 ファイル選択とリソースパックのドラッグ＆ドロップはホストの選択・確認画面で許可したデータだけを取り込みます。
 Linuxの選択画面には `zenity`、フォルダ表示には `org.freedesktop.FileManager1` 対応のファイルマネージャーが必要です。
 
-コピーは `.enderpin/client/imports/` に保存し、ゲームには読み取り専用で渡します。
+コピーはクライアントの `.enderpin/<名前>/imports/` に保存し、ゲームには読み取り専用で渡します。
 1回につき32項目、合計2 GiB・10万エントリまでです。リンクや特殊ファイルは取り込みません。
 コピーは起動をまたいで残るため、不要になった取り込みキャッシュはゲーム終了後に削除できます。
 これらの制限と未検証機能があり、現時点で全OS・全Vanilla操作の完全互換を保証するものではありません。

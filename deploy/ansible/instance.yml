@@ -25,6 +25,11 @@
       ansible.builtin.command:
         argv: [tar, -czf, "{{ instance_root }}/backups/{{ enderpin_revision }}-{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}.tar.gz", -C, "{{ instance_root }}/workspace", .]
       changed_when: true
+    - name: Prune older backups when enderpin_backup_keep is set
+      ansible.builtin.shell: |
+        ls -1t {{ instance_root | quote }}/backups/*.tar.gz 2>/dev/null | tail -n +$(( {{ enderpin_backup_keep | int }} + 1 )) | xargs -r rm -f --
+      when: enderpin_backup_keep is defined and (enderpin_backup_keep | int) > 0
+      changed_when: true
     - name: Remove obsolete shared inputs after backup
       ansible.builtin.file:
         path: "{{ instance_root }}/workspace/{{ item }}"

@@ -155,7 +155,10 @@ impl Local {
         format!(".enderpin/{}/permissions.toml", side)
     }
     pub fn load(ws: &Workspace, side: &str) -> Result<Self> {
-        storage::read_optional(&ws.root, &Self::relative(side))?
+        Self::read(&ws.root, side)
+    }
+    pub fn read(root: &std::path::Path, side: &str) -> Result<Self> {
+        storage::read_optional(root, &Self::relative(side))?
             .map(|text| toml::from_str(&text).context("invalid local permissions"))
             .transpose()
             .map(Option::unwrap_or_default)
@@ -179,44 +182,71 @@ pub fn plan(ws: &Workspace, side: &str) -> Result<Plan> {
 }
 
 pub(crate) fn plan_locked(ws: &Workspace, side: &str) -> Result<Plan> {
-    let target = ws
-        .lockfile
+    build_plan(
+        &ws.root,
+        &ws.manifest,
+        &ws.lockfile,
+        side,
+        Local::load(ws, side)?,
+        false,
+    )
+}
+
+/// Snapshot for display only. Launch must recheck under the target lock.
+pub fn inspect(
+    root: &std::path::Path,
+    manifest: &crate::Manifest,
+    lock: &crate::model::Lockfile,
+    side: &str,
+    local: Local,
+) -> Result<Plan> {
+    build_plan(root, manifest, lock, side, local, true)
+}
+
+fn build_plan(
+    root: &std::path::Path,
+    manifest: &crate::Manifest,
+    lock: &crate::model::Lockfile,
+    side: &str,
+    local: Local,
+    read_only: bool,
+) -> Result<Plan> {
+    let target = lock
         .targets
         .get(side)
         .context("target is not locked; run sync first")?;
     ensure!(
-        target.fingerprint == ws.manifest.fingerprint(side)?,
+        target.fingerprint == manifest.fingerprint(side)?,
         "package lock is stale; run sync first"
     );
-    let ignores = storage::read_optional(&ws.root, ".enderpinignore")?.unwrap_or_default();
+    let ignores = storage::read_optional(root, ".enderpinignore")?.unwrap_or_default();
     let packages = target.effective(&crate::model::parse_ignores(&ignores, side)?)?;
-    let config = ws.manifest.target(side)?;
+    let config = manifest.target(side)?;
     let mut plan = Plan {
-        workspace: ws.root.clone(),
+        workspace: root.to_owned(),
         side: config.side(),
         target: side.into(),
         platform: std::env::consts::OS.into(),
         minecraft: config.minecraft.clone(),
         loader: config.loader.clone(),
         loader_version: config.loader_version.clone(),
-        runtime_sha512: ws
-            .lockfile
+        runtime_sha512: lock
             .runtimes
             .get(side)
             .map(|runtime| serde_json::to_vec(runtime).map(|bytes| hash_bytes(&bytes)))
             .transpose()?,
         effective: config.permissions.clone(),
         packages: vec![],
-        shared_files: ws.shared_file_hashes(side)?,
-        folders: Local::load(ws, side)?.folders,
+        shared_files: Workspace::shared_file_hashes(root, manifest, side)?,
+        folders: local.folders,
         jvm_args: config.jvm_args.clone(),
         limitations: vec![
             "Grants apply to the entire Minecraft process, including every loaded mod.".into(),
         ],
     };
-    validate_folders(ws, &plan.folders)?;
+    validate_at(root, &plan.folders, read_only)?;
     for package in packages {
-        let path = storage::safe_path(&ws.root, &package.relative_path(side))?;
+        let path = storage::safe_path(root, &package.relative_path(side))?;
         let metadata = std::fs::symlink_metadata(&path)
             .with_context(|| format!("{} is not installed; run sync --locked", package.name))?;
         ensure!(
@@ -248,10 +278,18 @@ pub(crate) fn plan_locked(ws: &Workspace, side: &str) -> Result<Plan> {
 
 /// Canonical paths keep a later symlink replacement from changing an approved grant.
 pub fn validate_folders(ws: &Workspace, folders: &[FolderGrant]) -> Result<()> {
+    validate_at(&ws.root, folders, false)
+}
+fn validate_at(root: &std::path::Path, folders: &[FolderGrant], read_only: bool) -> Result<()> {
     if folders.is_empty() {
         return Ok(());
     }
-    let private = crate::auth::state_root()?;
+    let private = if read_only {
+        let base = crate::auth::state_base()?.canonicalize()?;
+        storage::safe_path(&base, "auth")?.canonicalize()?
+    } else {
+        crate::auth::state_root()?
+    };
     for (index, grant) in folders.iter().enumerate() {
         let path = &grant.path;
         ensure!(
@@ -263,7 +301,7 @@ pub fn validate_folders(ws: &Workspace, folders: &[FolderGrant]) -> Result<()> {
             "folder must not overlap host authentication state or a filesystem root"
         );
         ensure!(
-            !ws.root.starts_with(path) && !path.starts_with(&ws.root),
+            !root.starts_with(path) && !path.starts_with(root),
             "external folder must not overlap the workspace"
         );
         ensure!(

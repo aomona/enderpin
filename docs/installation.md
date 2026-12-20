@@ -72,6 +72,8 @@ WindowsではWindows PowerShell 5.1以上で実行します。実行ポリシー
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\enderpinw.ps1 sync --locked
 ```
 
+これらは`client`を使う例です。別の名前では`./enderpinw sync --target survival --locked`のように指定します。Wrapperも`enderpin.toml`に宣言したターゲット名をそのままCLIへ渡します。
+
 macOS / Linuxでは `sh`・`curl`・`tar` と `sha256sum` または `shasum`、WindowsではPowerShellと `tar.exe` が必要です。Enderpin・Rust・Node.js・Bunは不要ですが、[ゲーム起動のOS要件](platforms.md)は引き続き適用します。Windowsはx64のみ対応します。
 
 初回は対象環境のアーカイブを取得し、SHA-256を検証して実行ファイルだけをキャッシュします。以後も起動前にキャッシュを検証し、不一致なら停止します。`--offline` はEnderpin側の指定なので、Wrapperの初回取得にはネット接続が必要です。一度キャッシュすればWrapperの起動に通信は不要です。

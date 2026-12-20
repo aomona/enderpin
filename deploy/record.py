@@ -22,6 +22,7 @@ INVENTORY_VARIABLES = {
     "enderpin_backends", "enderpin_try", "enderpin_vpn", "enderpin_vpn_clients",
     "enderpin_pki_directory", "enderpin_instances", "enderpin_decommission",
     "enderpin_inspector", "enderpin_inspector_version", "enderpin_inspector_sha256",
+    "enderpin_backup_keep",
 }
 
 
@@ -134,6 +135,68 @@ def difference(previous, current):
     return "".join(difflib.unified_diff(encoded(previous).decode().splitlines(True),
                                       encoded(current).decode().splitlines(True),
                                       fromfile="previous deployment", tofile="proposed deployment"))
+
+
+def summary_markdown(previous, current):
+    """Render a non-secret Markdown review summary for GitHub Step Summary / PRs."""
+    lines = ["## Enderpin Deployment Plan", ""]
+    commit = current.get("source_commit", "")[:12]
+    config = current.get("configuration", {})
+    secrets = current.get("secrets", {})
+    lines.append(f"- **Commit**: `{commit}`")
+    if config.get("revision"):
+        lines.append(f"- **Config revision**: `{config['revision']}`")
+    if secrets.get("reference") and secrets.get("revision"):
+        lines.append(f"- **Secrets**: `{secrets['reference']}` @ `{secrets['revision']}`")
+    lines.append(f"- **Manage VPN**: `{'yes' if current.get('manage_vpn') else 'no'}`")
+    lines.append("")
+    old_hosts = (previous or {}).get("hosts", {})
+    new_hosts = current.get("hosts", {})
+    lines.append("| Host | Instance | Target | Runtime | Memory | Integration | Status |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+    for host in sorted(set(old_hosts) | set(new_hosts)):
+        old_entry = old_hosts.get(host)
+        new_entry = new_hosts.get(host)
+        if not isinstance(old_entry, dict):
+            old_entry = {}
+        if not isinstance(new_entry, dict):
+            new_entry = {}
+        old_targets = {t["instance"]: t for t in old_entry.get("targets", [])}
+        new_targets = {t["instance"]: t for t in new_entry.get("targets", [])}
+        for inst in sorted(set(old_targets) | set(new_targets)):
+            old_t = old_targets.get(inst)
+            new_t = new_targets.get(inst)
+            if old_t is None and new_t is not None:
+                status = "Added"
+                t = new_t
+            elif new_t is None and old_t is not None:
+                status = "Removed"
+                t = old_t
+            elif old_t != new_t:
+                status = "Changed"
+                t = new_t
+            else:
+                status = "Unchanged"
+                t = new_t
+            rt = t.get("runtime", {})
+            if isinstance(rt, dict):
+                rt_str = f"{rt.get('loader', '?')} {rt.get('loader_version', '')} (MC {rt.get('minecraft', '?')})".strip()
+            else:
+                rt_str = str(rt)
+            mem = t.get("launch", {}).get("memory_mib", "?")
+            lines.append(
+                f"| `{host}` | `{inst}` | `{t.get('target', '?')}` | `{rt_str}` | `{mem} MiB` | `{t.get('integration', 'none')}` | {status} |"
+            )
+    old_templates = (previous or {}).get("generated_configuration", {}).get("templates", {})
+    new_templates = current.get("generated_configuration", {}).get("templates", {})
+    changed_templates = sorted(
+        path for path in set(old_templates) | set(new_templates)
+        if old_templates.get(path) != new_templates.get(path)
+    )
+    if changed_templates:
+        lines.extend(["", "### Changed templates"])
+        lines.extend(f"- `{path}`" for path in changed_templates)
+    return "\n".join(lines) + "\n"
 
 
 def write(path, value):

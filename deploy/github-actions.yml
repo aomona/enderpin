@@ -4,7 +4,12 @@
 name: Deploy Minecraft network
 on:
   push:
-    branches: [deploy]
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - 'client/**'
+      - '.gitignore'
 permissions:
   contents: read
 concurrency:
@@ -34,6 +39,7 @@ jobs:
           "$RUNNER_TEMP/enderpin-ansible/bin/python" -B deploy/cd.py plan \
             --manifest "$RUNNER_TEMP/enderpin-review/manifest.json" \
             --previous "$ENDERPIN_STATE/last.json"
+          cat "$RUNNER_TEMP/enderpin-review/manifest.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: deployment-review
