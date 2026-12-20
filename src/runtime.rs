@@ -238,8 +238,16 @@ impl RuntimeLock {
             library.validate()?;
         }
         for argument in &self.fabric_jvm {
+            // Official Fabric profiles pin two diagnostic VM flags alongside
+            // the -D properties. The lockfile is shared between PCs, so this
+            // check is the launch boundary: anything else (notably the
+            // command-executing -XX:OnError=) stays refused.
             ensure!(
-                argument.starts_with("-D")
+                (argument.starts_with("-D")
+                    || matches!(
+                        argument.as_str(),
+                        "-XX:+UnlockDiagnosticVMOptions" | "-XX:-UseBASE64Intrinsics"
+                    ))
                     && argument.len() < 8192
                     && !argument.contains(['\0', '\n', '\r']),
                 "unsupported Fabric JVM argument"
@@ -1301,6 +1309,54 @@ mod tests {
         let error = resolve(&manifest, "client", None, false, &cache)
             .expect_err("unsupported explicit loader");
         assert!(error.to_string().contains("does not support fabric 0.99.0"));
+        Ok(())
+    }
+
+    #[test]
+    fn fabric_jvm_arguments_allow_official_diagnostic_flags_only() -> Result<()> {
+        let download = Download {
+            url: "https://example.org/file".into(),
+            filename: "file.jar".into(),
+            algorithm: Algorithm::Sha256,
+            hash: "a".repeat(64),
+            size: Some(42),
+        };
+        let mut lock = RuntimeLock {
+            fingerprint: "b".repeat(128),
+            minecraft: "26.4.1".into(),
+            loader: "fabric".into(),
+            loader_version: "0.20.1".into(),
+            metadata: download.clone(),
+            java: JavaLock {
+                release: "test".into(),
+                major: 25,
+                platforms: BTreeMap::from([("test".into(), download.clone())]),
+            },
+            fabric_libraries: vec![download],
+            fabric_jvm: vec![],
+            server_jar: None,
+        };
+        // The arguments official Fabric profiles carry for every game version.
+        lock.fabric_jvm = vec![
+            "-XX:+UnlockDiagnosticVMOptions".into(),
+            "-XX:-UseBASE64Intrinsics".into(),
+            "-DFabricMcEmu= net.minecraft.client.main.Main ".into(),
+        ];
+        lock.validate()?;
+        for rejected in [
+            "-XX:OnError=touch /tmp/pwned",
+            "-XX:OnOutOfMemoryError=touch /tmp/pwned",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:-UseBASE64Intrinsics=extra",
+            "-Xmx4G",
+            "-javaagent:evil.jar",
+        ] {
+            lock.fabric_jvm = vec![rejected.into()];
+            assert!(
+                lock.validate().is_err(),
+                "accepted unsupported argument {rejected}"
+            );
+        }
         Ok(())
     }
 
