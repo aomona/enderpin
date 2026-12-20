@@ -134,10 +134,8 @@ jobs:
       - name: Exchange OIDC identity for a short-lived crates.io token
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
-      - name: Publish npm and crates.io when the version is new
+      - name: Publish to npm when the version is new
         shell: bash
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           version=${{ needs.query.outputs.version }}
           if curl -sf "https://registry.npmjs.org/enderpin/$version" > /dev/null; then
@@ -145,8 +143,16 @@ jobs:
           else
             # Trusted publishing requires npm CLI 11.21.0 or later.
             npm install -g npm@latest
-            npm publish "packages/enderpin-$version.tgz" --access public
+            # The ./ prefix is required: without it npm parses the path as a
+            # GitHub owner/repo shorthand and refuses it as a git dependency.
+            npm publish "./packages/enderpin-$version.tgz" --access public
           fi
+      - name: Publish to crates.io when the version is new
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          version=${{ needs.query.outputs.version }}
           if curl -sf -H "User-Agent: enderpin-release-workflow" \
             "https://crates.io/api/v1/crates/enderpin/$version" > /dev/null; then
             echo "crates.io enderpin@$version is already published; skipping"
