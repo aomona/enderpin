@@ -11,10 +11,40 @@ public final class VendorSmoke {
         Class<?> clientType = Class.forName("com.mojang.authlib.minecraft.client.MinecraftClient", true, loader);
         if (clientType.getClassLoader() != loader) throw new AssertionError("authlib escaped target loader");
         clientType.getDeclaredMethod("mona$original$createUrlConnection", URL.class);
-        Object client = clientType.getConstructor(String.class, java.net.Proxy.class).newInstance("placeholder", java.net.Proxy.NO_PROXY);
+        Constructor<?> factory;
+        try {
+            factory = clientType.getConstructor(String.class, java.net.Proxy.class);
+        } catch (NoSuchMethodException absent) {
+            // authlib 13 replaced the two-argument constructor with clientVersion variants.
+            factory = null;
+            for (Constructor<?> candidate : clientType.getDeclaredConstructors()) {
+                Class<?>[] parameters = candidate.getParameterTypes();
+                if (parameters.length >= 2 && parameters[0] == String.class && parameters[1] == java.net.Proxy.class) {
+                    factory = candidate;
+                    break;
+                }
+            }
+            if (factory == null) throw new AssertionError("client constructor missing");
+            factory.setAccessible(true);
+        }
+        Object[] arguments = new Object[factory.getParameterCount()];
+        arguments[0] = "placeholder";
+        arguments[1] = java.net.Proxy.NO_PROXY;
+        for (int i = 2; i < arguments.length; i++) {
+            Class<?> type = factory.getParameterTypes()[i];
+            if (type == String.class) arguments[i] = "placeholder";
+            else if (Map.class.isAssignableFrom(type)) arguments[i] = new HashMap<>();
+        }
+        Object client = factory.newInstance(arguments);
         Method get = clientType.getMethod("get", URL.class, Class.class);
         Method post = clientType.getMethod("post", URL.class, Object.class, Class.class);
-        String namespace = System.getProperty("enderpin.minecraft").equals("26.3") ? "services" : "yggdrasil";
+        String namespace = "yggdrasil";
+        try {
+            Class.forName("com.mojang.authlib.services.request.JoinMinecraftServerRequest", false, loader);
+            namespace = "services";
+        } catch (ClassNotFoundException ignored) {
+            // authlib 9 and earlier keep the yggdrasil package.
+        }
         Class<?> joinType = Class.forName("com.mojang.authlib." + namespace + ".request.JoinMinecraftServerRequest", true, loader);
         if (joinType.isRecord()) {
             Object join = joinType.getConstructor(String.class, UUID.class, String.class)

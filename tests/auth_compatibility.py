@@ -179,7 +179,8 @@ def main():
             probe += ['legacy-session', str(authlib), 'com/mojang/authlib/yggdrasil/YggdrasilMinecraftSessionService']
         for mode, name in zip(['crypt', 'desktop', 'realms', 'drop'], fields[4:]):
             probe += [mode, str(jars[0]), name]
-        assert tinyfd is not None or version == '26.3'
+        # 26.3 and later bundle no lwjgl-tinyfd; the file-dialog transform does not apply.
+        assert tinyfd is not None or version in {'26.3', '26.4', '26.4.1'}
         file_dialog = ['org/lwjgl/util/tinyfd/TinyFileDialogs'] if tinyfd else []
         if tinyfd:
             probe += ['file', str(tinyfd), *file_dialog]
