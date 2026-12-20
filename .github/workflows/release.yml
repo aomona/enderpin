@@ -1,12 +1,42 @@
 name: Release
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  query:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['package']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Main push: build and publish only when Cargo.toml declares a version
+          # that is not yet on either registry. Registries reject republishes.
+          publish=false
+          if ! curl -sf "https://registry.npmjs.org/enderpin/$version" > /dev/null; then
+            publish=true
+          fi
+          if ! curl -sf -H "User-Agent: enderpin-release-workflow" \
+            "https://crates.io/api/v1/crates/enderpin/$version" > /dev/null; then
+            publish=true
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
   package:
+    needs: query
+    if: ${{ github.ref_type == 'tag' || needs.query.outputs.publish == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +110,49 @@ jobs:
           name: npm
           path: target/npm/*.tgz
           if-no-files-found: error
+  publish:
+    needs: [query, npm]
+    if: ${{ github.ref == 'refs/heads/main' && needs.query.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm
+          path: packages
+      - name: Exchange OIDC identity for a short-lived crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish npm and crates.io when the version is new
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          version=${{ needs.query.outputs.version }}
+          if curl -sf "https://registry.npmjs.org/enderpin/$version" > /dev/null; then
+            echo "npm enderpin@$version is already published; skipping"
+          else
+            # Trusted publishing requires npm CLI 11.21.0 or later.
+            npm install -g npm@latest
+            npm publish "packages/enderpin-$version.tgz" --access public
+          fi
+          if curl -sf -H "User-Agent: enderpin-release-workflow" \
+            "https://crates.io/api/v1/crates/enderpin/$version" > /dev/null; then
+            echo "crates.io enderpin@$version is already published; skipping"
+          else
+            cargo publish --locked
+          fi
   draft:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: npm
