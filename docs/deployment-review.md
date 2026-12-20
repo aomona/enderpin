@@ -41,13 +41,15 @@ export ENDERPIN_SECRET_REVISION='revision-2026-11-01-01'
 
 初回はpreviousファイルがなくても構いません。その場合は全体を新規入力として表示します。以後は最後に成功したmanifestとの差分になります。レビュー待ちの間にbinary、inventory、secret revision、previous recordが変わるとapplyを拒否します。失敗時には成功記録を更新しません。複数ホストの部分的な適用を巻き戻す機能ではありません。
 
+pushごとに変わるsource commit・previous manifestの鎖・repo内inventoryのrevisionは配布内容そのものではないため、これらだけが変わったpushは**no-op**です。planは `Changes: none` とmanifest.noopマーカーを出力し、applyはAnsibleを実行せずインスタンスを再起動しません（成功記録も最後に実際に適用した入力のまま保持します）。binary・inventory・workspace・テンプレート・secret revision・VPN設定など実効入力が1つでも変われば通常どおり適用されます。
+
 manifest schema version 1にはsource commit、設定revisionと有効inventoryのdigest、選択ホスト/ターゲット、バイナリidentity、設定の出所、生成テンプレートのdigest、secret reference/revisionを記録します。native設定ファイルそのものやvaultの内容・digestは出力しません。ゲーム設定の詳細は記録されたsource commitの `files/` 差分でレビューします。生成設定はテンプレートと非秘密入力、secret revisionで追跡します。
 
 Ansible/inspectorの標準出力・標準エラーは、エラーに秘密値が混ざる可能性があるため公開ログへ転送しません。失敗時はcontroller上で入力と接続設定を確認してください。vaultの一時ファイルは0600で作成し、失敗時も削除します。
 
 ## GitHub Actions
 
-`deploy/github-actions.yml` はplan artifactをアップロードした後、`minecraft-production` Environmentを待つ2ジョブです。Environmentのrequired reviewersを設定し、レビュー担当者は `deployment-review` のmanifest/diffを確認してから適用を承認します。Environment保護を設定しないと自動でapplyへ進むため、レビュー境界には保護設定が必要です。
+`deploy/github-actions.yml` はplan artifactをアップロードした後、`minecraft-production` Environmentを待つ2ジョブです。Environmentのrequired reviewersを設定し、レビュー担当者は `deployment-review` のmanifest/diffを確認してから適用を承認します。Environment保護を設定しないと自動でapplyへ進むため、レビュー境界には保護設定が必要です。実効入力が前回適用から変わらないpushではplanが `noop` 出力を立て、deployジョブは承認ゲートも含めてスキップされます。
 
 両ジョブは同じ信頼するcontroller storageを使います。`/var/lib/enderpin-cd` を事前作成し、複数リポジトリの場合はworkflowの `ENDERPIN_STATE` を専用パスへ変更してください。専用runnerが複数ならこの永続状態と固定バイナリを共有する構成にしてください。別workflowや手動操作も含め同時配布を避けます。適用成功後は `deployment-applied` artifactを保存します。長期監査に必要ならartifact保持期限外にも保管してください。
 

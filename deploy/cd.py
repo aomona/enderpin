@@ -118,6 +118,12 @@ def main(argv=None):
         record.write(args.manifest, record.encoded(proposed))
         record.write(args.manifest.with_suffix(".diff"), record.difference(previous, proposed).encode())
         record.write(args.manifest.with_suffix(".md"), record.summary_markdown(previous, proposed).encode())
+        # Machine-readable no-op marker for the workflow; removed when inputs changed.
+        marker = args.manifest.with_suffix(".noop")
+        if previous is not None and record.effective(previous) == record.effective(proposed):
+            record.write(marker, b"unchanged\n")
+        else:
+            marker.unlink(missing_ok=True)
         print("Deployment manifest, diff and Markdown summary are ready for review.")
     else:
         if not args.record:
@@ -125,6 +131,12 @@ def main(argv=None):
         reviewed = json.loads(args.manifest.read_bytes())
         if reviewed != proposed:
             raise ValueError("deployment inputs changed after review; generate and review a new plan")
+        if previous is not None and record.effective(previous) == record.effective(proposed):
+            # No effective input changed since the last applied record. Running the
+            # playbooks would stop and restart every instance for nothing, so keep
+            # the record describing the last actually applied inputs.
+            print("Deployment inputs are unchanged since the last applied record; nothing to apply.")
+            return
         # Reserve and flush the record before touching hosts; publish only after success.
         with tempfile.TemporaryDirectory(dir=args.record.parent, prefix=".enderpin-applied-") as directory:
             pending = Path(directory) / "manifest.json"

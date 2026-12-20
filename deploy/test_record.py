@@ -213,6 +213,74 @@ class RecordTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cd.main(["apply", *args, "--record", str(previous)])
 
+    def test_effective_ignores_push_provenance_but_detects_real_changes(self):
+        base = {
+            "source_commit": "0" * 40,
+            "previous_manifest_sha256": "1" * 64,
+            "configuration": {"revision": "0" * 40, "path": "deploy/ansible/inventory.yml",
+                              "effective_sha256": "2" * 64},
+            "inventory": {"all": {"hosts": {}}},
+            "hosts": {"home": {"targets": [{"instance": "survival", "runtime": {"loader": "fabric"}}]}},
+            "generated_configuration": {"templates": {"a.j2": "3" * 64}},
+            "manage_vpn": False,
+            "secrets": {"reference": "github:ENDERPIN_VAULT", "revision": "rev-1"},
+        }
+        repushed = json.loads(json.dumps(base))
+        repushed["source_commit"] = "a" * 40
+        repushed["previous_manifest_sha256"] = "4" * 64
+        repushed["configuration"]["revision"] = "a" * 40
+        self.assertEqual(record.effective(base), record.effective(repushed))
+        for mutate in [
+            lambda m: m["hosts"]["home"]["targets"][0].update(runtime={"loader": "paper"}),
+            lambda m: m["inventory"]["all"].update(hosts={"home": {}}),
+            lambda m: m["generated_configuration"]["templates"].update({"a.j2": "5" * 64}),
+            lambda m: m.update(manage_vpn=True),
+            lambda m: m["secrets"].update(revision="rev-2"),
+            lambda m: m["configuration"].update(effective_sha256="6" * 64),
+        ]:
+            changed = json.loads(json.dumps(repushed))
+            mutate(changed)
+            self.assertNotEqual(record.effective(base), record.effective(changed))
+        # A protected inventory revision is a real pin, not push provenance.
+        external = json.loads(json.dumps(base))
+        external["configuration"] = {"revision": "config-v1", "sha256": "7" * 64}
+        external_revision = json.loads(json.dumps(external))
+        external_revision["configuration"]["revision"] = "config-v2"
+        self.assertNotEqual(record.effective(external), record.effective(external_revision))
+
+    def test_apply_skips_unchanged_inputs_without_touching_hosts(self):
+        previous = self.root / "last.json"
+        recorded = {"source_commit": "0" * 40, "manage_vpn": False, "inventory": {},
+                    "hosts": {"home": {"memory_mib": 1024}}}
+        record.write(previous, record.encoded(recorded))
+        proposed = {"source_commit": "a" * 40, "manage_vpn": False, "inventory": {},
+                    "hosts": {"home": {"memory_mib": 1024}}}
+        reviewed = self.root / "manifest.json"
+        args = ["--inventory", str(self.inventory), "--manifest", str(reviewed),
+                "--previous", str(previous)]
+        with patch.dict(os.environ, GITHUB_SHA="a" * 40), patch.object(cd, "manifest", return_value=proposed), \
+             patch.object(cd, "apply") as apply:
+            captured = io.StringIO()
+            with contextlib.redirect_stdout(captured):
+                cd.main(["plan", *args])
+            # The plan advertises the no-op to reviewers and to the workflow.
+            self.assertIn("no-op", reviewed.with_suffix(".md").read_text())
+            self.assertTrue(reviewed.with_suffix(".noop").exists())
+            with contextlib.redirect_stdout(captured):
+                cd.main(["apply", *args, "--record", str(previous)])
+            apply.assert_not_called()
+            self.assertIn("nothing to apply", captured.getvalue())
+            # The record still describes the last actually applied inputs.
+            self.assertEqual(json.loads(previous.read_bytes()), recorded)
+            # A real input change invalidates the no-op and applies again.
+            proposed["hosts"]["home"]["memory_mib"] = 2048
+            with contextlib.redirect_stdout(io.StringIO()):
+                cd.main(["plan", *args])
+            self.assertFalse(reviewed.with_suffix(".noop").exists())
+            with contextlib.redirect_stdout(io.StringIO()):
+                cd.main(["apply", *args, "--record", str(previous)])
+            apply.assert_called_once()
+
     def test_summary_markdown_is_readable_and_redacted(self):
         before = {
             "source_commit": "0" * 40,

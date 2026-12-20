@@ -124,7 +124,7 @@ VPNはTUN/UDPで、LAN全体の経路やデフォルトルートを変更しま�
 
 ## 手動配布とpushによるCD
 
-[デプロイ入力のレビューと記録](deployment-review.md)に従って、コミット済みinventoryから `deploy/cd.py plan` でmanifest/diffを作り、レビュー後に `deploy/cd.py apply` で適用します。バイナリとcontroller用inspectorはrelease/build識別子と実行ファイルのSHA-256で固定してください。
+[デプロイ入力のレビューと記録](deployment-review.md)に従って、コミット済みinventoryから `deploy/cd.py plan` でmanifest/diffを作り、レビュー後に `deploy/cd.py apply` で適用します。バイナリとcontroller用inspectorはrelease/build識別子と実行ファイルのSHA-256で固定してください。実効入力が前回の適用から変わらないpushはno-opになり、instanceの再起動は発生しません（[詳細](deployment-review.md)）。
 
 `deploy/github-actions.yml`を設定リポジトリの`.github/workflows/deploy.yml`にコピーします。既定の配布ブランチは`main`で、`README.md`・`docs/**`・`client/**`・`.gitignore`だけの変更では再配布しません。`plan`ジョブは`manifest.md`を`$GITHUB_STEP_SUMMARY`へ出力するため、レビュー画面からそのまま変更内容を確認できます。PRごとのロック検証・差分サマリー表示には`deploy/check-workflow.yml`も`.github/workflows/check.yml`へコピーできます。専用self-hosted runnerには`enderpin-cd`ラベル、SSHの認証・known_hosts、永続PKIと配布記録ディレクトリ、固定したバイナリを用意します。
 
