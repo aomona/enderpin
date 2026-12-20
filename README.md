@@ -23,11 +23,11 @@ enderpin run --target survival
 次のいずれかでインストールできます。npm版はNode.js 18以上、ソースビルドにはRust 1.89以上とJDK 17以上、Cコンパイラが必要です。
 
 ```sh
-npm install -g https://github.com/aomona/enderpin/releases/download/v0.4.1/enderpin-0.4.1.tgz
+npm install -g enderpin@0.4.1
 # または cargo-binstall でビルド済みバイナリを取得
-cargo binstall --git https://github.com/aomona/enderpin --tag v0.4.1 enderpin
-# またはタグのソースからビルド
-cargo install --git https://github.com/aomona/enderpin --tag v0.4.1 --locked enderpin
+cargo binstall enderpin@0.4.1
+# または crates.io のソースからビルド
+cargo install enderpin --version 0.4.1 --locked
 ```
 
 ```sh

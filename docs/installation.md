@@ -1,15 +1,15 @@
 # インストール
 
-npm、cargo-binstall、CargoでGitHubのリリースをインストールできます。v0.2.0は、このサイトで説明する名前付きターゲットとformat 4に対応しています。旧版からの更新前に[移行手順](migration.md)を確認してください。ワールドの自動移動や旧コマンドとの互換対応は行いません。
+npm、cargo-binstall、crates.io、GitHub Releaseから選べます。v0.2.0は、このサイトで説明する名前付きターゲットとformat 4に対応しています。旧版からの更新前に[移行手順](migration.md)を確認してください。ワールドの自動移動や旧コマンドとの互換対応は行いません。
 
 ## npmまたはCargoでインストール
 
 次のいずれかを選びます。
 
 ```sh
-npm install -g https://github.com/aomona/enderpin/releases/download/v0.4.1/enderpin-0.4.1.tgz
-cargo binstall --git https://github.com/aomona/enderpin --tag v0.4.1 enderpin
-cargo install --git https://github.com/aomona/enderpin --tag v0.4.1 --locked enderpin
+npm install -g enderpin@0.4.1
+cargo binstall enderpin@0.4.1
+cargo install enderpin --version 0.4.1 --locked
 ```
 
 `cargo binstall` は [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) が必要です。macOSとLinux（glibc）のARM64・x64、Windows x64（MSVC）にはGitHub Releaseのビルド済みバイナリを用意しています。
