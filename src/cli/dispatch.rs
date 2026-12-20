@@ -376,70 +376,19 @@ pub(super) fn run(cli: &Cli) -> Result<()> {
                     .join("\n");
                 return cli.emit(&results, rows);
             }
-            if results.hits.is_empty() {
-                println!("No matching projects");
-                return Ok(());
-            }
-            let rows: Vec<_> = results
-                .hits
-                .iter()
-                .map(|p| format!("{} ({})", clean(&p.title), clean(&p.slug)))
-                .collect();
-            let Some(index) = Select::new()
-                .with_prompt(format!(
-                    "{} / {} / {} — choose a project (Esc: cancel)",
-                    side,
-                    clean(&ws.manifest.target(side)?.minecraft),
-                    clean(&ws.manifest.target(side)?.loader)
-                ))
-                .items(&rows)
-                .interact_opt()?
-            else {
+            let config = ws.manifest.target(side)?;
+            let browser = picker::Browser {
+                minecraft: &config.minecraft,
+                loader: &config.loader,
+                kind: *kind,
+                target: side,
+                sides: vec![config.side()],
+                existing: &config.requests,
+            };
+            let Some(hits) = browser.pick(&mut ws.registry, query.clone(), results, vec![])? else {
                 return Ok(());
             };
-            let hit = &results.hits[index];
-            let project = ws.registry.project(&hit.project_id)?;
-            let config = ws.manifest.target(side)?;
-            let version = ws.registry.versions(&project.id)?.into_iter().find(|v| {
-                v.version_type == "release"
-                    && v.compatible(&config.minecraft, &config.loader, *kind)
-            });
-            println!(
-                "{}\n{}\nType: {:?}\nTarget: {} / {} / {}\nVersion: {}\n",
-                clean(&project.title),
-                clean(&project.description),
-                kind,
-                side,
-                clean(&ws.manifest.target(side)?.minecraft),
-                clean(&ws.manifest.target(side)?.loader),
-                version
-                    .as_ref()
-                    .map(|v| clean(&v.version_number))
-                    .unwrap_or_else(|| "No compatible release".into())
-            );
-            if version.is_none()
-                || (!cli.yes()
-                    && !Confirm::new()
-                        .with_prompt("Add this project?")
-                        .default(false)
-                        .interact()?)
-            {
-                return Ok(());
-            }
-            add(
-                cli,
-                &mut ws,
-                &PackageArgs {
-                    source: hit.project_id.clone(),
-                    name: None,
-                    kind: Some(*kind),
-                    version_id: None,
-                    prerelease: false,
-                    optional: vec![],
-                    filename: None,
-                },
-                None,
-            )
+            packages::install_selection(cli, &mut ws, side, *kind, hits)
         }
         Command::List { .. } => {
             let mut rows = vec![];

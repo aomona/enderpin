@@ -336,7 +336,12 @@ impl Resolver<'_> {
             self.registry.version(id)?
         } else {
             self.registry
-                .versions(&project.id)?
+                .compatible_versions(
+                    &project.id,
+                    &self.manifest.minecraft,
+                    &target.loader,
+                    spec.kind,
+                )?
                 .into_iter()
                 .find(|v| {
                     v.compatible(&self.manifest.minecraft, &target.loader, spec.kind)
@@ -533,6 +538,7 @@ mod tests {
             project_id: id.into(),
             version_number: "1.0".into(),
             version_type: "release".into(),
+            changelog: None,
             date_published: "2026-01-01".into(),
             game_versions: vec!["1.21.1".into()],
             loaders: vec!["fabric".into()],

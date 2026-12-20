@@ -94,6 +94,18 @@ pub fn response_with_policy(raw: &str, allowed: impl Fn(&Url) -> bool) -> Result
             url = https_url(url.join(location)?.as_str())?;
             continue;
         }
+        if reply.status() == reqwest::StatusCode::TOO_MANY_REQUESTS && host == "api.modrinth.com" {
+            let delay = reply
+                .headers()
+                .get("retry-after")
+                .or_else(|| reply.headers().get("x-ratelimit-reset"))
+                .and_then(|h| h.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok());
+            if let Some(seconds) = delay {
+                bail!("Modrinth rate limit reached; retry in {seconds}s");
+            }
+            bail!("Modrinth rate limit reached; retry later");
+        }
         ensure!(
             reply.status().is_success(),
             "download returned HTTP {}",
@@ -188,6 +200,8 @@ pub struct Version {
     pub project_id: String,
     pub version_number: String,
     pub version_type: String,
+    #[serde(default)]
+    pub changelog: Option<String>,
     pub date_published: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
@@ -294,6 +308,32 @@ pub struct ApiFile {
     pub size: u64,
 }
 
+pub const SEARCH_LIMIT: u64 = 20;
+
+#[derive(Default, Clone)]
+pub struct SearchFilters {
+    pub index: Option<String>,
+    pub category: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Category {
+    name: String,
+    project_type: String,
+}
+
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchInfo {
+    pub author: String,
+    pub date_modified: String,
+    pub follows: u64,
+    pub license: String,
+    pub display_categories: Vec<String>,
+    pub client_side: String,
+    pub server_side: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SearchHit {
     pub project_id: String,
@@ -302,6 +342,8 @@ pub struct SearchHit {
     pub description: String,
     pub project_type: String,
     pub downloads: u64,
+    #[serde(flatten)]
+    pub info: SearchInfo,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SearchResults {
@@ -314,6 +356,7 @@ pub struct SearchResults {
 pub struct Modrinth {
     pub(crate) projects: BTreeMap<String, Project>,
     pub(crate) versions: BTreeMap<String, Version>,
+    scoped_versions: BTreeMap<String, Vec<Version>>,
     pub(crate) project_versions: BTreeMap<String, Vec<Version>>,
 }
 
@@ -349,8 +392,46 @@ impl Modrinth {
         if let Some(versions) = self.project_versions.get(project) {
             return Ok(versions.clone());
         }
-        let mut versions: Vec<Version> =
-            json(&Url::parse(&format!("{API}/project/{project}/version"))?)?;
+        let url = Url::parse(&format!("{API}/project/{project}/version"))?;
+        let versions = self.fetch_versions(project, &url)?;
+        self.project_versions
+            .insert(project.into(), versions.clone());
+        Ok(versions)
+    }
+
+    /// Keep filtered responses separate from the complete history and other targets.
+    pub fn compatible_versions(
+        &mut self,
+        project: &str,
+        minecraft: &str,
+        loader: &str,
+        kind: Kind,
+    ) -> Result<Vec<Version>> {
+        identifier(project)?;
+        let mut versions = if let Some(all) = self.project_versions.get(project) {
+            all.clone()
+        } else {
+            let mut url = Url::parse(&format!("{API}/project/{project}/version"))?;
+            url.query_pairs_mut()
+                .append_pair("game_versions", &serde_json::to_string(&[minecraft])?);
+            if kind == Kind::Mod {
+                url.query_pairs_mut()
+                    .append_pair("loaders", &serde_json::to_string(&[loader])?);
+            }
+            if let Some(cached) = self.scoped_versions.get(url.as_str()) {
+                cached.clone()
+            } else {
+                let fetched = self.fetch_versions(project, &url)?;
+                self.scoped_versions
+                    .insert(url.to_string(), fetched.clone());
+                fetched
+            }
+        };
+        versions.retain(|v| v.compatible(minecraft, loader, kind));
+        Ok(versions)
+    }
+    fn fetch_versions(&mut self, project: &str, url: &Url) -> Result<Vec<Version>> {
+        let mut versions: Vec<Version> = json(url)?;
         ensure!(versions.len() <= 10000, "too many project versions");
         ensure!(
             versions.iter().all(|v| v.project_id == project),
@@ -364,8 +445,7 @@ impl Modrinth {
         for v in &versions {
             self.versions.insert(v.id.clone(), v.clone());
         }
-        self.project_versions
-            .insert(project.into(), versions.clone());
+
         Ok(versions)
     }
     pub fn search(
@@ -376,6 +456,59 @@ impl Modrinth {
         kind: Kind,
         offset: u64,
     ) -> Result<SearchResults> {
+        self.search_filtered(
+            query,
+            minecraft,
+            loader,
+            kind,
+            offset,
+            &SearchFilters::default(),
+        )
+    }
+    pub fn categories(&self, kind: Kind) -> Result<Vec<String>> {
+        let tags: Vec<Category> = json(&Url::parse(&format!("{API}/tag/category"))?)?;
+        let mut names: Vec<_> = tags
+            .into_iter()
+            .filter(|t| t.project_type == kind.api_type() && identifier(&t.name).is_ok())
+            .map(|t| t.name)
+            .collect();
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+
+    pub fn prefetch_projects(&mut self, ids: &[String]) -> Result<()> {
+        let missing: Vec<_> = ids
+            .iter()
+            .filter(|id| !self.projects.contains_key(*id))
+            .cloned()
+            .collect();
+        for chunk in missing.chunks(50) {
+            for id in chunk {
+                identifier(id)?;
+            }
+            let mut url = Url::parse(&format!("{API}/projects"))?;
+            url.query_pairs_mut()
+                .append_pair("ids", &serde_json::to_string(chunk)?);
+            let projects: Vec<Project> = json(&url)?;
+            for project in projects {
+                ensure!(chunk.contains(&project.id), "unexpected Modrinth project");
+                identifier(&project.slug)?;
+                self.projects.insert(project.id.clone(), project);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        minecraft: &str,
+        loader: &str,
+        kind: Kind,
+        offset: u64,
+        filters: &SearchFilters,
+    ) -> Result<SearchResults> {
         ensure!(query.len() <= 400, "search query is too long");
         let mut facets = vec![
             vec![format!("project_type:{}", kind.api_type())],
@@ -384,18 +517,27 @@ impl Modrinth {
         if kind == Kind::Mod {
             facets.push(vec![format!("categories:{loader}")]);
         }
-        if kind == Kind::Plugin {
+        if kind == Kind::Plugin && loader == "velocity" {
+            facets.push(vec!["categories:velocity".into()]);
+        } else if kind == Kind::Plugin {
             facets.push(vec![
                 "categories:paper".into(),
                 "categories:spigot".into(),
                 "categories:bukkit".into(),
             ]);
         }
+        if let Some(category) = &filters.category {
+            identifier(category)?;
+            facets.push(vec![format!("categories:{category}")]);
+        }
         let mut url = Url::parse(&format!("{API}/search"))?;
+        if let Some(index) = &filters.index {
+            url.query_pairs_mut().append_pair("index", index);
+        }
         url.query_pairs_mut()
             .append_pair("query", query)
             .append_pair("facets", &serde_json::to_string(&facets)?)
-            .append_pair("limit", "20")
+            .append_pair("limit", &SEARCH_LIMIT.to_string())
             .append_pair("offset", &offset.to_string());
         json(&url)
     }

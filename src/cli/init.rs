@@ -15,6 +15,7 @@ pub(super) fn choose(prompt: &str, items: &[String], default: usize) -> Result<u
 fn setup_mod(
     registry: &mut enderpin::registry::Modrinth,
     id: &str,
+    pin: Option<&str>,
     minecraft: &str,
     loader: &str,
     scope: Scope,
@@ -26,10 +27,10 @@ fn setup_mod(
         clean(&project.title)
     );
     let version = registry
-        .versions(&project.id)?
+        .compatible_versions(&project.id, minecraft, loader, Kind::Mod)?
         .into_iter()
         .find(|version| {
-            version.version_type == "release"
+            pin.map_or(version.version_type == "release", |id| version.id == id)
                 && version.compatible(minecraft, loader, Kind::Mod)
                 && scope
                     .sides()
@@ -50,74 +51,58 @@ fn choose_mods(
     scope: Scope,
     selected: &mut BTreeMap<String, Package>,
 ) -> Result<()> {
-    let search = || -> Result<String> {
-        Ok(Input::<String>::new()
-            .with_prompt("Search Modrinth mods (empty: finish selection)")
-            .allow_empty(true)
-            .validate_with(|query: &String| -> Result<(), &str> {
-                if query.len() <= 400 {
-                    Ok(())
-                } else {
-                    Err("Use at most 400 bytes")
-                }
-            })
-            .interact_text()?)
+    let query = picker::prompt()?;
+    if query.trim().is_empty() {
+        return Ok(());
+    }
+    let page = registry.search(&query, minecraft, loader, Kind::Mod, 0)?;
+    let mut initial = Vec::new();
+    for package in selected.values() {
+        let project = registry.project(package.modrinth.as_deref().context("missing project")?)?;
+        initial.push(enderpin::registry::SearchHit {
+            project_id: project.id,
+            slug: project.slug,
+            title: project.title,
+            description: project.description,
+            project_type: project.project_type,
+            downloads: 0,
+            info: Default::default(),
+        });
+    }
+    let browser = picker::Browser {
+        minecraft,
+        loader,
+        kind: Kind::Mod,
+        target: match scope {
+            Scope::Client => "client",
+            Scope::Server => "server",
+            Scope::All => "client + server",
+        },
+        sides: scope.sides(),
+        existing: &BTreeMap::new(),
     };
-    let mut query = search()?;
-    let mut offset = 0;
-    while !query.is_empty() {
-        eprintln!("Searching Modrinth...");
-        let results = registry.search(&query, minecraft, loader, Kind::Mod, offset)?;
-        let next = offset + (results.hits.len() as u64);
-        let more = !results.hits.is_empty() && next < results.total_hits;
-        loop {
-            let mut rows: Vec<_> = results
-                .hits
-                .iter()
-                .map(|hit| {
-                    format!(
-                        "[{}] {} ({})",
-                        if selected.contains_key(&hit.slug) {
-                            "x"
-                        } else {
-                            " "
-                        },
-                        clean(&hit.title),
-                        clean(&hit.slug)
-                    )
-                })
-                .collect();
-            let count = rows.len();
-            rows.extend([
-                "Search again".into(),
-                format!("Finish selection ({} mods)", selected.len()),
-            ]);
-            if more {
-                rows.push("Next page".into());
+    let Some(hits) = browser.pick(registry, query, page, initial)? else {
+        return Ok(());
+    };
+    selected.clear();
+    for picker::Choice { hit, pin } in hits {
+        eprintln!("Checking {}…", clean(&hit.title));
+        match setup_mod(
+            registry,
+            &hit.project_id,
+            pin.as_deref(),
+            minecraft,
+            loader,
+            scope,
+        ) {
+            Ok((name, package)) => {
+                selected.insert(name, package);
             }
-            let index = choose("Mods — select to add/remove", &rows, 0)?;
-            if index < count {
-                let hit = &results.hits[index];
-                if selected.remove(&hit.slug).is_none() {
-                    match setup_mod(registry, &hit.project_id, minecraft, loader, scope) {
-                        Ok((name, package)) => {
-                            selected.insert(name, package);
-                        }
-                        Err(error) => {
-                            eprintln!("{}: {}", clean(&hit.title), clean(&format!("{error:#}")))
-                        }
-                    }
-                }
-            } else if index == count {
-                query = search()?;
-                offset = 0;
-                break;
-            } else if index == count + 1 {
-                return Ok(());
-            } else {
-                offset = next;
-                break;
-            }
+            Err(error) => eprintln!(
+                "Skipped {}: {}",
+                clean(&hit.title),
+                clean(&format!("{error:#}"))
+            ),
         }
     }
     Ok(())
@@ -264,7 +249,7 @@ pub(super) fn init(cli: &Cli, args: &Init) -> Result<()> {
     let mut registry = enderpin::registry::Modrinth::default();
     let mut selected = BTreeMap::new();
     for id in &args.mods {
-        let (name, package) = setup_mod(&mut registry, id, &minecraft, &loader, scope)?;
+        let (name, package) = setup_mod(&mut registry, id, None, &minecraft, &loader, scope)?;
         selected.insert(name, package);
     }
     if interactive && !cli.yes() && loader == "fabric" {

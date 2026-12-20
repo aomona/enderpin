@@ -17,6 +17,7 @@ use serde::Serialize;
 mod permissions;
 use permissions::{allow_folder, approve_permissions, edit_permissions, permission_text};
 mod packages;
+mod picker;
 use packages::{add, apply};
 mod init;
 use init::{choose, init};

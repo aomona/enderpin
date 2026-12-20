@@ -149,56 +149,12 @@ pub(super) fn add(
     }
     let options = SyncOptions::default();
     let mut plan = ws.plan(&manifest, &targets, options)?;
-    if cli.interactive() && !cli.yes() && args.optional.is_empty() {
-        let mut optional = BTreeMap::new();
-        for &side in &targets {
-            if let Some(target) = plan.targets.get(side) {
-                for root in target.packages.iter().filter(|p| p.roots.contains(&name)) {
-                    for dependency in &root.optional {
-                        if let Some(id) = &dependency.project {
-                            let project = ws.registry.project(id)?;
-                            optional.insert(
-                                id.clone(),
-                                format!(
-                                    "{} — {}",
-                                    clean(&project.title),
-                                    clean(&project.description)
-                                ),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if !optional.is_empty() {
-            let values: Vec<_> = optional.into_iter().collect();
-            let selected = MultiSelect::new()
-                .with_prompt("Optional dependencies (Space: toggle, Enter: continue)")
-                .items(values.iter().map(|(_, text)| text))
-                .interact_opt()?
-                .context("cancelled")?;
-            let chosen: Vec<String> = selected.iter().map(|&i| values[i].0.clone()).collect();
-            if let Some(group_name) = group {
-                manifest
-                    .groups
-                    .get_mut(group_name)
-                    .context("group missing")?
-                    .packages
-                    .get_mut(&name)
-                    .context("new package missing")?
-                    .optional = chosen;
-            } else {
-                for &side in &targets {
-                    manifest
-                        .target_mut(side)?
-                        .packages
-                        .get_mut(&name)
-                        .context("new package missing")?
-                        .optional = chosen.clone();
-                }
-            }
-            plan = ws.plan(&manifest, &targets, options)?;
-        }
+    if cli.interactive()
+        && !cli.yes()
+        && args.optional.is_empty()
+        && choose_optional(ws, &mut manifest, &plan, &targets, &name, group)?
+    {
+        plan = ws.plan(&manifest, &targets, options)?;
     }
     if group.is_none() && targets.len() > 1 && !cli.json() {
         eprintln!(
@@ -223,4 +179,169 @@ pub(super) fn add(
         }
     );
     cli.emit(&report, message)
+}
+
+fn choose_optional(
+    ws: &mut Workspace,
+    manifest: &mut Manifest,
+    plan: &Lockfile,
+    targets: &[&str],
+    name: &str,
+    group: Option<&str>,
+) -> Result<bool> {
+    let mut optional = BTreeMap::new();
+    for &side in targets {
+        if let Some(target) = plan.targets.get(side) {
+            for root in target
+                .packages
+                .iter()
+                .filter(|p| p.roots.iter().any(|r| r == name))
+            {
+                for dependency in &root.optional {
+                    if let Some(id) = &dependency.project {
+                        let project = ws.registry.project(id)?;
+                        optional.insert(
+                            id.clone(),
+                            format!(
+                                "{} — {}",
+                                clean(&project.title),
+                                clean(&project.description)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if !optional.is_empty() {
+        let values: Vec<_> = optional.into_iter().collect();
+        let selected = MultiSelect::new()
+            .with_prompt(format!(
+                "{name} • Optional dependencies (Space: toggle, Enter: continue)"
+            ))
+            .items(values.iter().map(|(_, text)| text))
+            .interact_opt()?
+            .context("cancelled")?;
+        let chosen: Vec<String> = selected.iter().map(|&i| values[i].0.clone()).collect();
+        if let Some(group_name) = group {
+            manifest
+                .groups
+                .get_mut(group_name)
+                .context("group missing")?
+                .packages
+                .get_mut(name)
+                .context("new package missing")?
+                .optional = chosen;
+        } else {
+            for &side in targets {
+                manifest
+                    .target_mut(side)?
+                    .packages
+                    .get_mut(name)
+                    .context("new package missing")?
+                    .optional = chosen.clone();
+            }
+        }
+        return Ok(!selected.is_empty());
+    }
+    Ok(false)
+}
+
+pub(super) fn install_selection(
+    cli: &Cli,
+    ws: &mut Workspace,
+    side: &str,
+    kind: Kind,
+    hits: Vec<picker::Choice>,
+) -> Result<()> {
+    let mut manifest = ws.manifest.clone();
+    let config = manifest.target(side)?;
+    let mut names = Vec::new();
+    let mut disabled = config.disabled.clone();
+    for picker::Choice { hit, pin } in hits {
+        eprintln!("Checking {}…", clean(&hit.title));
+        let project = ws.registry.project(&hit.project_id)?;
+        let release = ws
+            .registry
+            .compatible_versions(&project.id, &config.minecraft, &config.loader, kind)?
+            .into_iter()
+            .find(|v| {
+                pin.as_deref()
+                    .map_or(v.version_type == "release", |id| v.id == id)
+                    && v.compatible(&config.minecraft, &config.loader, kind)
+                    && v.default_enabled(&project, config.side(), kind)
+            });
+        let Some(version) = release else {
+            eprintln!(
+                "Skipped {}: no compatible release for {side}",
+                clean(&project.title)
+            );
+            continue;
+        };
+        let name = project.slug;
+        identifier(&name)?;
+        ensure!(
+            !config.packages.contains_key(&name) && !names.contains(&name),
+            "{name} is already declared"
+        );
+        eprintln!(
+            "  {}  {}",
+            clean(&project.title),
+            clean(&version.version_number)
+        );
+        disabled.retain(|id| id != &name);
+        let mut package = Package::modrinth(project.id, kind);
+        package.version = pin;
+        manifest
+            .target_mut(side)?
+            .packages
+            .insert(name.clone(), package);
+        names.push(name);
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    if disabled != config.disabled {
+        manifest.target_mut(side)?.disabled = Some(disabled);
+    }
+    let options = SyncOptions::default();
+    let mut plan = ws.plan(&manifest, &[side], options)?;
+    if !cli.yes() {
+        let mut changed = false;
+        for name in &names {
+            changed |= choose_optional(ws, &mut manifest, &plan, &[side], name, None)?;
+        }
+        if changed {
+            plan = ws.plan(&manifest, &[side], options)?;
+        }
+        eprintln!("\n{side}  ·  {}  ·  {}", config.minecraft, config.loader);
+        let old = ws.lockfile.targets.get(side);
+        for p in &plan.targets[side].packages {
+            if old.is_some_and(|t| {
+                t.packages
+                    .iter()
+                    .any(|prev| prev.key == p.key && prev.sha512 == p.sha512)
+            }) {
+                continue;
+            }
+            let label = if p.roots.iter().any(|r| names.contains(r)) {
+                "project"
+            } else {
+                "dependency"
+            };
+            eprintln!(
+                "  + {}  {}  ({label})",
+                clean(&p.name),
+                clean(p.version_number.as_deref().unwrap_or(""))
+            );
+        }
+        if !Confirm::new()
+            .with_prompt(format!("Add {} to {side}?", names.join(", ")))
+            .default(false)
+            .interact()?
+        {
+            return Ok(());
+        }
+    }
+    apply(cli, ws, manifest, plan, options)
 }

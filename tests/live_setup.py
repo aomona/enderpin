@@ -76,11 +76,42 @@ class Terminal:
         os.close(self.fd)
 
 
+def check_mod_browser(binary):
+    with tempfile.TemporaryDirectory(prefix='enderpin-browser-') as directory:
+        root = Path(directory)
+        fixture = Path(__file__).parent / "fixtures/empty-workspace.toml"
+        (root / "enderpin.toml").write_bytes(fixture.read_bytes())
+        terminal = Terminal(binary, root, ['--cache-dir', str(root / "cache"), 'search', 'lithium'])
+        try:
+            for prompt, keys in [
+                ('D Details', 's'), ('Sort by', '\x1b[B\r'),
+                ('downloads · all categories', 'c'), ('Category', 'optimization\r'),
+                ('downloads · optimization', 'v'), ('choose a build', '\x1b[B\r'),
+                ('1 selected', 'd'), ('Esc Back', '\r'),
+                ('D Details', '/'), ('empty: back', 'sodium\r'),
+                ('[ ] Sodium', ' '), ('2 selected', '\t'),
+                ('Selected projects', '\r'), ('[y/N]', 'y\r')
+            ]:
+                terminal.expect(prompt)
+                terminal.send(keys)
+            terminal.expect('added/replaced')
+            terminal.finish()
+            assert 'Changelog' in terminal.transcript
+        finally:
+            terminal.close()
+        packages = tomllib.loads((root / 'enderpin.toml').read_text())['targets']['client']['packages']
+        assert packages['lithium']['version']
+        assert 'version' not in packages['sodium']
+        for name in ('sodium', 'lithium'):
+            assert list((root / 'client/run/mods').glob(name + '*.jar'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=Path('target/release/enderpin'))
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
+    check_mod_browser(binary)
     with tempfile.TemporaryDirectory(prefix='enderpin-setup-tui-') as directory:
         root = Path(directory)
         terminal = Terminal(binary, root, ['init'])
@@ -91,14 +122,18 @@ def main():
             terminal.send('fabric\r')
             terminal.expect('Search Modrinth mods')
             terminal.send('lithium\r')
-            terminal.expect('Mods — select to add/remove')
-            terminal.send('lithium\r')
-            terminal.expect('[x]')
-            terminal.send('lithium\r')
+            terminal.expect('Space Toggle')
+            terminal.send(' ')
+            terminal.expect('[x] Lithium')
+            terminal.send('\t')
+            terminal.expect('Selected projects')
+            terminal.send(' ')
+            terminal.expect('No selections')
+            terminal.send('\t')
             terminal.expect('[ ] Lithium')
-            terminal.send('lithium\r')
-            terminal.expect('[x]')
-            terminal.send('Finish selection\r')
+            terminal.send(' ')
+            terminal.expect('[x] Lithium')
+            terminal.send('\r')
             terminal.expect('Create workspace and download files?')
             terminal.send('y\r')
             terminal.expect('Setup complete.', timeout=600)
