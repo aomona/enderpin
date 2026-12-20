@@ -9,6 +9,40 @@ from ansible.template import trust_as_template
 
 
 class ActionModule(ActionBase):
+    def _copied_tree(self, state, src):
+        """Modelled content entries under a directory copy source, relative to it."""
+        prefix = src.rstrip("/") + "/"
+        return {key[len(prefix):]: value for key, value in state["files"].items()
+                if key.startswith(prefix)}
+
+    def _model_copy(self, state, src, dest, result):
+        src_raw, dest_raw = src, dest
+        src, dest = src.rstrip("/"), dest.rstrip("/")
+        if src_raw.endswith("/") or dest_raw.endswith("/"):
+            items = self._copied_tree(state, src)
+            if not items:
+                path = Path(src)
+                if path.is_dir():
+                    items = {str(item.relative_to(path)): hashlib.sha256(item.read_bytes()).hexdigest()
+                             for item in sorted(path.rglob("*")) if item.is_file()}
+            for relative, content in items.items():
+                key = dest + "/" + relative
+                result["changed"] = result["changed"] or state["files"].get(key) != content
+                state["files"][key] = content
+            return
+        if src in state["files"]:
+            content = state["files"][src]
+        else:
+            path = Path(src)
+            content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "copied fixture"
+        result["changed"] = state["files"].get(dest) != content
+        state["files"][dest] = content
+
+    def _diff_tree(self, state, prefix):
+        prefix = prefix.rstrip("/")
+        return {key[len(prefix):].lstrip("/"): value for key, value in state["files"].items()
+                if key == prefix or key.startswith(prefix + "/")}
+
     def run(self, tmp=None, task_vars=None):
         params = self._task.args
         module, args = params["module"], params["args"]
@@ -39,13 +73,18 @@ class ActionModule(ActionBase):
             if module == "template":
                 template = Path(task_vars["template_root"]) / args["src"]
                 content = self._templar.template(trust_as_template(template.read_text()))
+                result["changed"] = state["files"].get(args["dest"]) != content
+                state["files"][args["dest"]] = content
+            elif "content" in args:
+                content = args["content"]
+                result["changed"] = state["files"].get(args["dest"]) != content
+                state["files"][args["dest"]] = content
             else:
-                content = args.get("content", "copied fixture")
-            result["changed"] = state["files"].get(args["dest"]) != content
-            state["files"][args["dest"]] = content
+                self._model_copy(state, args.get("src", ""), args["dest"], result)
         elif module == "file" and args.get("state") == "absent":
+            target = args["path"].rstrip("/")
             for key in list(state["files"]):
-                if key == args["path"] or key.startswith(args["path"] + "/"):
+                if key == target or key.startswith(target + "/"):
                     del state["files"][key]
         elif module == "systemd_service":
             name = args["name"]
@@ -77,5 +116,15 @@ class ActionModule(ActionBase):
                 result["stdout"] = "/usr/bin/bwrap"
             elif task == "Check required bubblewrap isolation option":
                 result["stdout"] = "  --disable-userns  Disable nested user namespaces"
+            elif argv[0] == "diff":
+                # rc 0 identical, 1 different, 2 unreadable/missing on one side.
+                source_tree = self._diff_tree(state, argv[-2])
+                dest_tree = self._diff_tree(state, argv[-1])
+                if not source_tree and not dest_tree:
+                    result["rc"] = 0
+                elif not source_tree or not dest_tree:
+                    result["rc"] = 2
+                else:
+                    result["rc"] = 0 if source_tree == dest_tree else 1
         path.write_text(json.dumps(state))
         return result

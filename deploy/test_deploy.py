@@ -598,7 +598,8 @@ profile="backend"
         stage.mkdir()
         tasks = yaml.safe_load((BASE / "ansible/stage.yml").read_text())
         start = next(i for i, task in enumerate(tasks) if task["name"] == "Stage the reviewed Enderpin binary")
-        selected = tasks[start:]
+        end = next(i for i, task in enumerate(tasks) if task["name"] == "Render the candidate service unit for change comparison")
+        selected = tasks[start:end]
         for task in selected:
             task.pop("become_user", None)
             if "ansible.builtin.copy" in task:
@@ -616,7 +617,7 @@ profile="backend"
             self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
             self.assertEqual(marker.exists(), success)
 
-    def run_deployment_model(self, desired, previous, retired=(), failure=None, refuse_stop=None, missing_units=()):
+    def run_deployment_model(self, desired, previous, retired=(), failure=None, refuse_stop=None, missing_units=(), preset=None):
         """Execute real includes/loops/asserts/rescue with isolated host-operation doubles."""
         scenario = self.root / "playbook"
         scenario.mkdir(exist_ok=True)
@@ -648,14 +649,19 @@ profile="backend"
             model_path=str(scenario / "state.json"), template_root=str(BASE / "ansible"))
         (scenario / "deploy.yml").write_text(yaml.safe_dump([play], sort_keys=False))
         world = "/srv/enderpin/backend/workspace/server/run/world/level.dat"
-        state = dict(files={world: "world must survive"}, services={}, events=[], applied=[],
-                     firewall="old live rules", failure=failure or {}, refuse_stop=refuse_stop)
+        if preset is not None:
+            # Reuse a previous run's host state to model repeat applications.
+            state = json.loads(json.dumps(preset))
+            state.update(events=[], applied=[], failure=failure or {}, refuse_stop=refuse_stop)
+        else:
+            state = dict(files={world: "world must survive"}, services={}, events=[], applied=[],
+                         firewall="old live rules", failure=failure or {}, refuse_stop=refuse_stop)
+            for entry in previous if previous is not None else [self.instance]:
+                state["services"]["enderpin-" + entry["name"]] = dict(active=True, enabled=True)
+            for name in missing_units:
+                state["services"].pop(name)
         if previous is not None:
             state["files"]["/etc/enderpin/instances.json"] = json.dumps(previous)
-        for entry in previous if previous is not None else [self.instance]:
-            state["services"]["enderpin-" + entry["name"]] = dict(active=True, enabled=True)
-        for name in missing_units:
-            state["services"].pop(name)
         (scenario / "state.json").write_text(json.dumps(state))
         result = subprocess.run([str(Path(sys.executable).with_name("ansible-playbook")),
                                  "-i", "localhost,", "-c", "local", "deploy.yml"],
@@ -745,6 +751,49 @@ profile="backend"
         result, state = self.run_deployment_model([self.instance], None, ["backend"])
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("tcp dport 25566 drop", state["firewall"])
+
+    def test_only_changed_instances_restart_on_repeat_apply(self):
+        (self.source / "enderpin.toml").write_text(
+            'format=4\nminecraft="1.21.1"\n'
+            '[targets.server]\ntype="server"\nloader="paper"\n'
+            '[targets.other]\ntype="server"\nloader="paper"\n')
+        (self.source / "server/files").mkdir(parents=True)
+        (self.source / "other/files").mkdir(parents=True)
+        (self.source / "server/files/ops.json").write_text('{"a": 1}\n')
+        (self.source / "other/files/ops.json").write_text('{"b": 2}\n')
+        self.prepare_lock(target="server")
+        self.prepare_lock(target="other", append=True)
+        backend = dict(name="backend", workspace="servers/backend", target="server",
+                       address="10.77.0.2", port=25566, integration="none")
+        other = dict(name="other", workspace="servers/backend", target="other",
+                     address="10.77.0.3", port=25567, integration="none")
+        desired = [backend, other]
+        result, state = self.run_deployment_model(desired, None, ["backend"])
+        self.assertEqual(result.returncode, 0, result.stdout)
+        record = json.loads(state["files"]["/etc/enderpin/instances.json"])
+        self.assertEqual({entry["name"] for entry in record}, {"backend", "other"})
+
+        # Re-applying identical inputs restarts nothing and keeps every service up.
+        result, repeated = self.run_deployment_model(desired, record, preset=state)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        restarts = [event for event in repeated["events"] if event["module"] == "systemd_service"
+                    and event["args"]["name"] != "enderpin-firewall"]
+        self.assertEqual(restarts, [])
+        self.assertFalse(any(event["task"].startswith("Back up the stopped workspace")
+                             for event in repeated["events"]))
+        self.assertTrue(all(service["active"] for service in repeated["services"].values()))
+
+        # Changing one target's inputs restarts only that instance.
+        (self.source / "server/files/ops.json").write_text('{"a": 2}\n')
+        result, changed = self.run_deployment_model(desired, record, preset=repeated)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        stopped = [event["args"]["name"] for event in changed["events"]
+                   if event["module"] == "systemd_service" and event["args"].get("state") == "stopped"]
+        started = [event["args"]["name"] for event in changed["events"]
+                   if event["module"] == "systemd_service" and event["args"].get("state") == "started"]
+        self.assertEqual(stopped, ["enderpin-backend"])
+        self.assertEqual(started, ["enderpin-backend"])
+        self.assertTrue(all(service["active"] for service in changed["services"].values()))
 
 
 

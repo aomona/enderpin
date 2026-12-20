@@ -167,3 +167,26 @@
   ansible.builtin.command:
     argv: ["{{ staged.path }}/enderpin", -C, "{{ staged.path }}", --cache-dir, "{{ instance_root }}/cache", sync, --target, "{{ source.target }}", --locked]
   changed_when: false
+- name: Render the candidate service unit for change comparison
+  ansible.builtin.template:
+    src: templates/enderpin.service.j2
+    dest: "{{ staged.path }}/enderpin.service"
+    mode: '0600'
+- name: Compare staged inputs with the installed instance
+  ansible.builtin.command:
+    argv: [diff, -r, -q, "{{ item.src }}", "{{ item.dst }}"]
+  loop:
+    - {src: "{{ staged.path }}/enderpin.toml", dst: "{{ instance_root }}/workspace/enderpin.toml"}
+    - {src: "{{ staged.path }}/enderpin.lock", dst: "{{ instance_root }}/workspace/enderpin.lock"}
+    - {src: "{{ staged.path }}/{{ source.target }}/files", dst: "{{ instance_root }}/workspace/{{ source.target }}/files"}
+    - {src: "{{ staged.path }}/shared", dst: "{{ instance_root }}/workspace/shared"}
+    - {src: "{{ staged.path }}/enderpin", dst: "{{ instance_root }}/bin/enderpin"}
+    - {src: "{{ staged.path }}/enderpin.service", dst: "/etc/systemd/system/enderpin-{{ instance.name }}.service"}
+  register: enderpin_input_comparison
+  changed_when: false
+  # Any difference or unreadable path (first deployment, drift) means deploy;
+  # only a fully identical installed state may skip the restart.
+  failed_when: false
+- name: Record whether this instance needs redeployment
+  ansible.builtin.set_fact:
+    enderpin_staged: "{{ enderpin_staged[:-1] + [enderpin_staged[-1] | combine({'changed': (enderpin_input_comparison.results | map(attribute='rc') | list | difference([0]) | length) > 0})] }}"

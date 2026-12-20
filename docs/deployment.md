@@ -132,7 +132,7 @@ inventory全文をGitHub Secretsに保存する旧 `ENDERPIN_INVENTORY` は使�
 
 このブランチへのpushはMOD・プラグイン・管理設定・定義されたプロセス権限の承認として扱います。workflow、playbook、inventoryもホスト管理権限を持つため、ブランチの書き込み権限と保護ルールを管理してください。別のworkflowから同じ環境への同時配布は避けます。
 
-ホストをinventory順に1つずつ配布します。各ホストでは、全instanceのworkspace・targetを検証し、全instanceのlockedダウンロードと設定のステージングを完了してから、サービスとfirewallを変更します。バックエンドをプロキシより先に並べてください。ステージング後、次の順序で配布します。2〜5はinstanceごとに実行します。
+ホストをinventory順に1つずつ配布します。各ホストでは、全instanceのworkspace・targetを検証し、全instanceのlockedダウンロードと設定のステージングを完了してから、サービスとfirewallを変更します。バックエンドをプロキシより先に並べてください。ステージング後、次の順序で配布します。2〜5は**入力がインストール済み状態と異なるinstanceだけ**を対象にinstanceごとに実行し、一致するinstanceは停止せず稼働を継続します。
 
 1. 前回の配備記録と今回の設定を照合し、旧・新のバックエンドポートを保護します。
 2. 稼働中サービスを停止し、ワールドとローカル状態をprivateな`backups/`へ保存します。

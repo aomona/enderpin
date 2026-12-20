@@ -133,9 +133,13 @@
           ansible.builtin.include_tasks: firewall.yml
           vars:
             enderpin_protected: "{{ enderpin_transition.protected }}"
-        - name: Deploy instances one at a time from validated staging
+        - name: Report instances kept running because their inputs are unchanged
+          ansible.builtin.debug:
+            msg: "Inputs match the installed state; not restarting: {{ enderpin_staged | selectattr('changed', 'defined') | rejectattr('changed') | map(attribute='instance') | map(attribute='name') | list | join(', ') }}"
+          when: (enderpin_staged | selectattr('changed', 'defined') | rejectattr('changed') | list | length) > 0
+        - name: Deploy changed instances one at a time from validated staging
           ansible.builtin.include_tasks: instance.yml
-          loop: "{{ enderpin_staged }}"
+          loop: "{{ enderpin_staged | selectattr('changed', 'defined') | selectattr('changed') | list }}"
           loop_control:
             loop_var: prepared
             label: "{{ prepared.instance.name }}"
