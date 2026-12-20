@@ -58,6 +58,22 @@ Enderpinが管理していない同名ファイルがあります。必要な内
 
 Linuxではbubblewrapと利用可能なユーザー名前空間が必要です。ほかにもOSごとの制限があります。[対応環境](platforms.md) と [権限の制約](sandbox.md) を確認してください。失敗時に自動で隔離なし起動へ切り替えることはありません。
 
+### Ubuntu 26.04で `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` と表示される
+
+Ubuntu標準の `bwrap` と旧Enderpinの `enderpin-bwrap` が同じ `/usr/bin/bwrap` に適用されていると、ネットワークを隔離する際にループバックの設定が失敗します。次のコマンドで読み込み済みのプロファイルを確認できます。
+
+```sh
+sudo grep -E '^(bwrap|enderpin-bwrap) ' /sys/kernel/security/apparmor/profiles
+```
+
+両方が表示される場合、修正版のAnsibleデプロイで移行できます。手動管理のホストでは、修正版のリポジトリのルートから次を実行します。
+
+```sh
+sudo sh deploy/ansible/files/ubuntu-bwrap.sh /usr/bin/bwrap
+```
+
+標準の `bwrap (enforce)` が有効な場合、旧テンプレートと完全一致する `/etc/apparmor.d/enderpin-bwrap` だけを解除・削除します。独自の編集やシンボリックリンクがある場合は処理を止めます。最後に一般ユーザー権限でネットワーク隔離を検証します。OS全体のユーザー名前空間制限を変更する必要はありません。
+
 ## `unsupported manifest format`
 
 v0.2.0では`expected manifest format 4`と表示される場合もあります。実行ファイルとワークスペースの形式が異なります。v0.1.3は `format = 2`、v0.1.8は`format = 3`、v0.2.0は`format = 4`です。[インストール](installation.md) と [手動移行手順](migration.md) を確認してください。数字だけを書き換えず、既存環境全体をバックアップしてから移行します。

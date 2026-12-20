@@ -80,23 +80,13 @@
       ansible.builtin.assert:
         that: "'--disable-userns' in bwrap_help.stdout"
         fail_msg: "bubblewrap must support --disable-userns (install a newer package or build into /usr/local/bin/bwrap)."
-    - name: Allow bubblewrap user namespaces on Ubuntu with AppArmor
-      ansible.builtin.copy:
-        dest: /etc/apparmor.d/enderpin-bwrap
-        content: |
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile enderpin-bwrap {{ enderpin_bwrap.stdout }} flags=(unconfined) {
-            userns,
-          }
-        mode: '0644'
+    - name: Configure and verify Ubuntu bubblewrap isolation
+      ansible.builtin.script:
+        cmd: "files/ubuntu-bwrap.sh {{ enderpin_bwrap.stdout | quote }}"
+        executable: /bin/sh
       when: ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version is version('24.04', '>=')
       register: enderpin_apparmor
-    - name: Load bubblewrap AppArmor profile
-      ansible.builtin.command:
-        argv: [apparmor_parser, -r, /etc/apparmor.d/enderpin-bwrap]
-      when: enderpin_apparmor is changed
-      changed_when: true
+      changed_when: "'changed' in enderpin_apparmor.stdout_lines"
   tasks:
     - name: Resolve every selected workspace before staging
       ansible.builtin.set_fact:
