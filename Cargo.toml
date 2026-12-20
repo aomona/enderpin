@@ -1,10 +1,40 @@
 [package]
 name = "enderpin"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.89"
 description = "Reproducible Minecraft client and server workspaces"
 license = "GPL-3.0-only"
+
+repository = "https://github.com/aomona/enderpin"
+documentation = "https://enderpin-docs.aomona.workers.dev/"
+readme = "README.md"
+keywords = ["minecraft", "modrinth", "fabric", "launcher", "cli"]
+categories = ["command-line-utilities", "games"]
+include = [
+    "/Cargo.toml", "/Cargo.lock", "/build.rs", "/LICENSE", "/README.md",
+    "/src/**", "/java/**", "/tests/*.rs", "/tests/fixtures/**", "/docs/*.md",
+    "!**/.DS_Store",
+]
+
+[package.metadata.binstall]
+pkg-fmt = "tgz"
+bin-dir = "package/bin/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-darwin-arm64.tgz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-darwin-x64.tgz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-linux-arm64.tgz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-linux-x64.tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-win32-x64.tgz"
 
 [build-dependencies]
 cc = "1"
