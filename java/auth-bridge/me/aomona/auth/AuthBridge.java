@@ -16,6 +16,11 @@ public final class AuthBridge {
     private static volatile Object signingMapper;
     private AuthBridge() {}
 
+    // Legacy signed hex or the fixed-width Base32hex used since Minecraft 26.4.
+    private static boolean validServerHash(String hash) {
+        return hash != null && hash.matches("-?[a-fA-F0-9]{1,40}|[0-9A-V]{40}");
+    }
+
     public static Object request(Object client, URL url, Object body, Class<?> responseType, int method) throws Throwable {
         Field token = client.getClass().getDeclaredField("accessToken"); token.setAccessible(true);
         boolean authenticated = token.get(client) != null;
@@ -31,7 +36,7 @@ public final class AuthBridge {
         String command;
         if (join && method == 2 && body != null) {
             String hash = (String) body.getClass().getMethod("serverId").invoke(body);
-            if (!hash.matches("-?[a-fA-F0-9]{1,40}")) throw failure(client, 400);
+            if (!validServerHash(hash)) throw failure(client, 400);
             command = "{\"type\":\"join\",\"server_hash\":\"" + hash + "\"}";
         } else if (address.equals("https://api.minecraftservices.com/player/attributes") && method == 0) {
             command = "{\"type\":\"properties\"}";
@@ -67,7 +72,7 @@ public final class AuthBridge {
     // Authlib 4 joins through YggdrasilAuthenticationService, bypassing MinecraftClient.
     public static void joinLegacy(Object service, String hash) throws Throwable {
         try {
-            if (hash == null || !hash.matches("-?[a-fA-F0-9]{1,40}")) throw new IOException("Invalid server hash");
+            if (!validServerHash(hash)) throw new IOException("Invalid server hash");
             rpc(null, mapper(service.getClass()), "{\"type\":\"join\",\"server_hash\":\"" + hash + "\"}");
         } catch (Throwable error) {
             throw (Throwable) service.getClass().getClassLoader()

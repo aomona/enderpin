@@ -47,8 +47,11 @@ public final class VendorSmoke {
         }
         Class<?> joinType = Class.forName("com.mojang.authlib." + namespace + ".request.JoinMinecraftServerRequest", true, loader);
         if (joinType.isRecord()) {
+            // 26.4 and 26.4.1 send a 40-character Base32hex value instead of signed hexadecimal.
+            String digest = Set.of("26.4", "26.4.1").contains(System.getProperty("enderpin.minecraft", ""))
+                ? "0123456789ABCDEFGHIJKLMNOPQRSTUV01234567" : "123abc";
             Object join = joinType.getConstructor(String.class, UUID.class, String.class)
-                .newInstance("placeholder", new UUID(0, 0), "123abc");
+                .newInstance("placeholder", new UUID(0, 0), digest);
             post.invoke(client, new URL("https://sessionserver.mojang.com/session/minecraft/join"), join, Void.class);
         } else {
             Class<?> session = Class.forName("com.mojang.authlib.yggdrasil.YggdrasilMinecraftSessionService", true, loader);

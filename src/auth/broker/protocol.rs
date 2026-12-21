@@ -81,6 +81,10 @@ pub fn response(id: u64, result: Result<Value, BrokerError>) -> Vec<u8> {
 }
 
 pub fn valid_server_hash(hash: &str) -> bool {
+    // Minecraft 26.4 and 26.4.1 use uppercase Base32hex without padding or a sign.
+    if hash.len() == 40 && hash.bytes().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'V')) {
+        return true;
+    }
     let digits = hash.strip_prefix('-').unwrap_or(hash);
     !digits.is_empty() && digits.len() <= 40 && digits.bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -100,6 +104,18 @@ mod tests {
             assert!(serde_json::from_str::<Request>(request).is_err());
         }
         assert!(valid_server_hash("-abc012"));
+        assert!(valid_server_hash(
+            "0123456789ABCDEFGHIJKLMNOPQRSTUV01234567"
+        ));
+        for invalid in [
+            "V".repeat(39),
+            "V".repeat(41),
+            "W".repeat(40),
+            "v".repeat(40),
+            format!("-{}", "V".repeat(40)),
+        ] {
+            assert!(!valid_server_hash(&invalid));
+        }
         for value in ["", "-", "http://localhost", "\nabc", &"a".repeat(41)] {
             assert!(!valid_server_hash(value));
         }

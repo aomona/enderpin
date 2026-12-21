@@ -44,7 +44,7 @@ def official(download, filename):
     return acquire(download['url'], download['sha1'], 'sha1', filename)
 
 
-def fixture(channel, errors, commands):
+def fixture(channel, errors, commands, version):
     def read(size):
         data = b''
         while len(data) < size:
@@ -66,7 +66,8 @@ def fixture(channel, errors, commands):
             if kind == 'hello':
                 result = {'protocol': 1}
             elif kind == 'join':
-                assert command == {'type': 'join', 'server_hash': '123abc'}
+                digest = '0123456789ABCDEFGHIJKLMNOPQRSTUV01234567' if version in {'26.4', '26.4.1'} else '123abc'
+                assert command == {'type': 'join', 'server_hash': digest}
                 result = None
             elif kind == 'properties':
                 result = {
@@ -98,7 +99,7 @@ def fixture(channel, errors, commands):
 def run(java, bridge, version, jars, names, loader):
     parent, child = socket.socketpair()
     errors, commands = [], []
-    worker = threading.Thread(target=fixture, args=(parent, errors, commands), daemon=True)
+    worker = threading.Thread(target=fixture, args=(parent, errors, commands, version), daemon=True)
     worker.start()
     fd = child.fileno()
     command = [str(java), '-XX:-UsePerfData', f'-Denderpin.minecraft={version}',
