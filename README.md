@@ -23,11 +23,11 @@ enderpin run --target survival
 次のいずれかでインストールできます。npm版はNode.js 18以上、ソースビルドにはRust 1.89以上とJDK 17以上、Cコンパイラが必要です。
 
 ```sh
-npm install -g enderpin@0.4.3
+npm install -g enderpin@0.4.4
 # または cargo-binstall でビルド済みバイナリを取得
-cargo binstall enderpin@0.4.3
+cargo binstall enderpin@0.4.4
 # または crates.io のソースからビルド
-cargo install enderpin --version 0.4.3 --locked
+cargo install enderpin --version 0.4.4 --locked
 ```
 
 ```sh
@@ -46,7 +46,7 @@ enderpin run
 - [Velocity・複数サーバー・Ansible CD](docs/deployment.md)
 - [開発・ビルド手順](https://enderpin-docs.aomona.workers.dev/contributing)
 
-> [GitHub Release](https://github.com/aomona/enderpin/releases/tag/v0.4.3) からも取得できます。旧版から更新する場合は[移行手順](docs/migration.md)を確認してください。
+> [GitHub Release](https://github.com/aomona/enderpin/releases/tag/v0.4.4) からも取得できます。旧版から更新する場合は[移行手順](docs/migration.md)を確認してください。
 
 v0.1.5以降では `enderpin wrapper` でリポジトリ用Wrapperを生成できます。3ファイルを構成リポジトリへコミットすれば、共有先は `./enderpinw sync --locked` から使えます。Enderpin・Node.js・Bunの事前インストールは不要です。[Wrapperの使い方](docs/installation.md#repository-wrapper)を参照してください。
 

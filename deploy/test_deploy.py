@@ -752,6 +752,30 @@ profile="backend"
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("tcp dport 25566 drop", state["firewall"])
 
+    def test_target_inputs_follow_profile_overrides_groups_and_runtime_locks(self):
+        manifest = dict(format=4, minecraft="1.21.1",
+                        profiles={"base": dict(groups=["common"], memory_mib=1024)},
+                        groups={"common": {}, "client": {}},
+                        targets={"a": dict(profile="base"), "b": dict(profile="base", memory_mib=2048)})
+        lock = dict(format=4, targets={"a": {}, "b": {}}, runtimes={"a": {}, "b": {}})
+
+        def selection():
+            return {name: filters.target_inputs(manifest, lock, name) for name in ("a", "b")}
+
+        before = selection()
+        manifest["profiles"]["base"]["memory_mib"] = 3072
+        self.assertNotEqual(before["a"], selection()["a"])
+        self.assertEqual(before["b"], selection()["b"])
+        before = selection()
+        lock["runtimes"]["b"] = {"loader_version": "changed"}
+        self.assertEqual(before["a"], selection()["a"])
+        self.assertNotEqual(before["b"], selection()["b"])
+        before = selection()
+        manifest["groups"]["client"] = {"packages": {"example": {}}}
+        self.assertEqual(before, selection())
+        manifest["groups"]["common"] = {"packages": {"example": {}}}
+        self.assertTrue(all(before[name] != selection()[name] for name in before))
+
     def test_only_changed_instances_restart_on_repeat_apply(self):
         (self.source / "enderpin.toml").write_text(
             'format=4\nminecraft="1.21.1"\n'
@@ -782,6 +806,15 @@ profile="backend"
         self.assertFalse(any(event["task"].startswith("Back up the stopped workspace")
                              for event in repeated["events"]))
         self.assertTrue(all(service["active"] for service in repeated["services"].values()))
+
+        # A single workspace manifest and lock are shared by both services.
+        manifest = self.source / "enderpin.toml"
+        manifest.write_text(manifest.read_text().replace("[targets.server]", "[targets.server]\nmemory_mib=3072"))
+        result, repeated = self.run_deployment_model(desired, record, preset=repeated)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual([event["args"]["name"] for event in repeated["events"]
+                          if event["module"] == "systemd_service" and event["args"].get("state") == "stopped"],
+                         ["enderpin-backend"])
 
         # Changing one target's inputs restarts only that instance.
         (self.source / "server/files/ops.json").write_text('{"a": 2}\n')

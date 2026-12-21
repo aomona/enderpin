@@ -1,5 +1,7 @@
 """Validate deployment inputs before touching hosts or rendering secrets."""
+import base64
 import ipaddress
+import tomllib
 import os
 from pathlib import Path
 import re
@@ -7,6 +9,30 @@ import json
 import subprocess
 
 from ansible.errors import AnsibleFilterError
+
+
+def target_inputs(manifest, lock, target):
+    """Select format 4 inputs using TargetEntry's profile and package precedence."""
+    entry = manifest["targets"][target]
+    profile = manifest["profiles"][entry["profile"]] if "profile" in entry else {}
+    settings = {"minecraft": manifest["minecraft"], **profile, **entry}
+    settings["packages"] = {**profile.get("packages", {}), **entry.get("packages", {})}
+    groups = {name: manifest["groups"][name] for name in settings.get("groups", [])}
+    return (manifest["format"], settings, groups, lock["format"],
+            lock["targets"][target], lock["runtimes"][target])
+
+
+def matching_inputs(results, target):
+    try:
+        staged, installed = [
+            target_inputs(*(tomllib.loads(base64.b64decode(pair[key]["content"]).decode())
+                            for key in (0, 1)), target)
+            for pair in (results[:2], results[2:])
+        ]
+        return staged == installed
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError):
+        # Missing or unreadable installed inputs cannot prove a safe skip.
+        return False
 
 
 def workspace(source_root, relative, target, inspector, integration="none"):
@@ -184,6 +210,7 @@ def vpn(config, clients):
 
 class FilterModule:
     def filters(self):
-        return {"enderpin_workspace": workspace, "enderpin_instances": instances, "enderpin_vpn": vpn,
+        return {"enderpin_matching_inputs": matching_inputs,
+                "enderpin_workspace": workspace, "enderpin_instances": instances, "enderpin_vpn": vpn,
                 "enderpin_deployment": deployment, "enderpin_transition": transition,
                 "enderpin_backends": backends, "enderpin_ipv4": lambda value: str(ipaddress.IPv4Address(value))}

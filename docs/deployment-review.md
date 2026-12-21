@@ -43,7 +43,9 @@ export ENDERPIN_SECRET_REVISION='revision-2026-11-01-01'
 
 pushごとに変わるsource commit・previous manifestの鎖・repo内inventoryのrevisionは配布内容そのものではないため、これらだけが変わったpushは**no-op**です。planは `Changes: none` とmanifest.noopマーカーを出力し、applyはAnsibleを実行せずインスタンスを再起動しません（成功記録も最後に実際に適用した入力のまま保持します）。binary・inventory・workspace・テンプレート・secret revision・VPN設定など実効入力が1つでも変われば通常どおり適用されます。
 
-適用が必要なpushでも再起動は**instance単位**で判断されます。各instanceのステージ済み入力（manifest・lock・対象files・shared・binary・レンダリングしたsystemdユニット）をホスト上のインストール済み状態と比較し、一致するinstanceは停止・バックアップ・起動を行わず稼働を継続します。比較に失敗するパス（初回配布やホスト側の改変）があるinstanceは安全側に倒して再配布します。ワールドが入る `run/` は比較対象外です。
+適用が必要なpushでも再起動は**instance単位**で判断されます。各instanceのステージ済み入力（対象targetの設定・参照するprofileとgroup・対象のpackage/runtime lock・対象files・shared・binary・レンダリングしたsystemdユニット）をホスト上のインストール済み状態と比較し、一致するinstanceは停止・バックアップ・起動を行わず稼働を継続します。比較に失敗するパス（初回配布やホスト側の改変）があるinstanceは安全側に倒して再配布します。ワールドが入る `run/` は比較対象外です。
+
+v0.4.4から、各targetの `input_revision` にmanifest・lock・対象ファイルのいずれかが最後に変更されたコミットを記録します。同名ファイルの内容変更も検知します。既存のActionsではplanとapplyのcheckoutに `fetch-depth: 0` を指定してください。共有manifestの変更でステージングが走っても、他のtargetだけの変更では再起動しません。スキップしたinstanceには前回のmanifestとlockが残ります。
 
 manifest schema version 1にはsource commit、設定revisionと有効inventoryのdigest、選択ホスト/ターゲット、バイナリidentity、設定の出所、生成テンプレートのdigest、secret reference/revisionを記録します。native設定ファイルそのものやvaultの内容・digestは出力しません。ゲーム設定の詳細は記録されたsource commitの `files/` 差分でレビューします。生成設定はテンプレートと非秘密入力、secret revisionで追跡します。
 

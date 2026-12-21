@@ -176,8 +176,6 @@
   ansible.builtin.command:
     argv: [diff, -r, -q, "{{ item.src }}", "{{ item.dst }}"]
   loop:
-    - {src: "{{ staged.path }}/enderpin.toml", dst: "{{ instance_root }}/workspace/enderpin.toml"}
-    - {src: "{{ staged.path }}/enderpin.lock", dst: "{{ instance_root }}/workspace/enderpin.lock"}
     - {src: "{{ staged.path }}/{{ source.target }}/files", dst: "{{ instance_root }}/workspace/{{ source.target }}/files"}
     - {src: "{{ staged.path }}/shared", dst: "{{ instance_root }}/workspace/shared"}
     - {src: "{{ staged.path }}/enderpin", dst: "{{ instance_root }}/bin/enderpin"}
@@ -187,6 +185,17 @@
   # Any difference or unreadable path (first deployment, drift) means deploy;
   # only a fully identical installed state may skip the restart.
   failed_when: false
+- name: Read staged and installed workspace configuration for target comparison
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "{{ staged.path }}/enderpin.toml"
+    - "{{ staged.path }}/enderpin.lock"
+    - "{{ instance_root }}/workspace/enderpin.toml"
+    - "{{ instance_root }}/workspace/enderpin.lock"
+  register: workspace_inputs
+  failed_when: false
+  no_log: true
 - name: Record whether this instance needs redeployment
   ansible.builtin.set_fact:
-    enderpin_staged: "{{ enderpin_staged[:-1] + [enderpin_staged[-1] | combine({'changed': (enderpin_input_comparison.results | map(attribute='rc') | list | difference([0]) | length) > 0})] }}"
+    enderpin_staged: "{{ enderpin_staged[:-1] + [enderpin_staged[-1] | combine({'changed': not (workspace_inputs.results | enderpin_matching_inputs(source.target)) or (enderpin_input_comparison.results | map(attribute='rc') | list | difference([0]) | length) > 0})] }}"

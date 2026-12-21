@@ -162,7 +162,16 @@ class RecordTests(unittest.TestCase):
         record.run(["git", "init", "-q", str(self.root)])
         record.run(["git", "add", "."], cwd=self.root)
         selected = {"path": str(source), "inputs": ["server/files"]}
-        record.tracked_inputs(self.root, selected)
+        def commit():
+            record.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "-c", "commit.gpgsign=false", "commit", "-qam", "fixture"], cwd=self.root)
+            return record.tracked_inputs(self.root, selected)
+
+        initial = commit()
+        (self.root / ".gitignore").write_text("*.local\n*.tmp\n")
+        self.assertEqual(initial, commit())
+        (files / "server.properties").write_text("view-distance=8")
+        self.assertNotEqual(initial, commit())
         (files / "private.local").write_text(self.secret)
         with self.assertRaises(ValueError) as error:
             record.tracked_inputs(self.root, selected)

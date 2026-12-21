@@ -53,10 +53,10 @@ def manifest(root, inventory_path, revision, config_revision=None, config_sha256
             source = filters.workspace(root, instance["workspace"], instance["target"],
                                        variables["enderpin_inspector"], integration)
             native.native_settings(source, instance)
-            record.tracked_inputs(root, source)
+            input_revision = record.tracked_inputs(root, source)
             overrides = {key: instance[key] for key in ["address", "port", "fabric_proxy_hack_early_send",
                          "fabric_proxy_hack_message_chain"] if key in instance} if integration == "velocity" else {}
-            targets.append({"instance": instance["name"], "workspace": instance["workspace"],
+            targets.append({"input_revision": input_revision, "instance": instance["name"], "workspace": instance["workspace"],
                             "target": source["target"], "runtime": source["runtime"],
                             "launch": source["launch"], "sources": source["sources"], "files": source["files"],
                             "integration": integration, "inventory_overrides": overrides})

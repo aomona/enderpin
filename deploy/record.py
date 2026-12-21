@@ -243,6 +243,11 @@ def tracked_inputs(root, source):
     if any(str(path.relative_to(root)) not in tracked for path in paths):
         raise ValueError("all deployed workspace inputs must be tracked; ignored local files cannot be reproduced")
 
+    # Record provenance without exposing native values or their individual digests.
+    scopes = [workspace / name for name in ("enderpin.toml", "enderpin.lock", *source["inputs"])]
+    return run(["git", "--literal-pathspecs", "log", "--first-parent", "-1", "--format=%H", "HEAD", "--",
+                *(str(path.relative_to(root)) for path in scopes)], cwd=root, text=True).strip()
+
 
 def frozen_inventory(resolved):
     # Preserve membership and effective host variables without loading sidecar files again.

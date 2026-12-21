@@ -34,7 +34,10 @@ class ActionModule(ActionBase):
             content = state["files"][src]
         else:
             path = Path(src)
-            content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "copied fixture"
+            if path.name in ("enderpin.toml", "enderpin.lock") and path.is_file():
+                content = path.read_text()
+            else:
+                content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "copied fixture"
         result["changed"] = state["files"].get(dest) != content
         state["files"][dest] = content
 
@@ -64,7 +67,8 @@ class ActionModule(ActionBase):
                            else state["files"][args["path"]].encode())
                 result["stat"].update(exists=True, checksum=hashlib.sha256(content).hexdigest())
         elif module == "slurp":
-            result["content"] = base64.b64encode(state["files"][args["src"]].encode()).decode()
+            if args["src"] in state["files"]:
+                result["content"] = base64.b64encode(state["files"][args["src"]].encode()).decode()
         elif module == "service_facts":
             result["ansible_facts"] = dict(services={name + ".service": {} for name in state["services"]})
         elif module == "tempfile":
