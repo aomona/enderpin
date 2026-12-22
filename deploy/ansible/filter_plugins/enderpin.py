@@ -1,5 +1,6 @@
 """Validate deployment inputs before touching hosts or rendering secrets."""
 import base64
+import hashlib
 import ipaddress
 import tomllib
 import os
@@ -32,6 +33,34 @@ def matching_inputs(results, target):
         return staged == installed
     except (KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError):
         # Missing or unreadable installed inputs cannot prove a safe skip.
+        return False
+
+
+def installed_matches(state, source, binary, unit, generated):
+    """Compare rendered inputs privately on the controller, without uploading them."""
+    def digest(data):
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    if state.get("binary") != binary or state.get("unit") != digest(unit) or "files" not in state:
+        return False
+    root = Path(source["path"])
+    target = source["target"]
+    try:
+        names = ("enderpin.toml", "enderpin.lock")
+        desired = target_inputs(*(tomllib.loads((root / key).read_text()) for key in names), target)
+        current = target_inputs(*(tomllib.loads(base64.b64decode(state[key]).decode()) for key in names), target)
+        if current != desired:
+            return False
+        files = {}
+        for scope in source["inputs"]:
+            for path in (root / scope).rglob("*"):
+                if path.is_file():
+                    with path.open("rb") as stream:
+                        files[path.relative_to(root).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+        for name, content in generated.items():
+            files[f"{target}/files/{name}"] = digest(content)
+        return files == state["files"]
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, RecursionError):
         return False
 
 
@@ -210,7 +239,8 @@ def vpn(config, clients):
 
 class FilterModule:
     def filters(self):
-        return {"enderpin_matching_inputs": matching_inputs,
+        return {"enderpin_installed_matches": installed_matches,
+                "enderpin_matching_inputs": matching_inputs,
                 "enderpin_workspace": workspace, "enderpin_instances": instances, "enderpin_vpn": vpn,
                 "enderpin_deployment": deployment, "enderpin_transition": transition,
                 "enderpin_backends": backends, "enderpin_ipv4": lambda value: str(ipaddress.IPv4Address(value))}

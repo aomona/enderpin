@@ -3,6 +3,12 @@
 # Both jobs need the same trusted controller storage for binaries and last.json.
 name: Deploy Minecraft network
 on:
+  workflow_dispatch:
+    inputs:
+      binary_only:
+        description: Install only the pinned Enderpin binary without restarting game services
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore:
@@ -58,7 +64,7 @@ jobs:
   deploy:
     needs: plan
     # Unchanged inputs never reach the approval gate or touch the hosts.
-    if: needs.plan.outputs.noop != 'true'
+    if: github.ref == 'refs/heads/main' && (inputs.binary_only || needs.plan.outputs.noop != 'true')
     environment: minecraft-production
     runs-on: [self-hosted, linux, enderpin-cd]
     timeout-minutes: 45
@@ -76,7 +82,12 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/enderpin-ansible"
           "$RUNNER_TEMP/enderpin-ansible/bin/pip" install -r deploy/ansible/requirements.txt
+      - name: Install Enderpin for the next service start
+        if: inputs.binary_only == true
+        working-directory: deploy/ansible
+        run: '"$RUNNER_TEMP/enderpin-ansible/bin/ansible-playbook" -i inventory.yml upgrade.yml'
       - name: Apply exactly the reviewed inputs
+        if: inputs.binary_only != true
         env:
           ENDERPIN_VAULT: ${{ secrets.ENDERPIN_VAULT }}
           ENDERPIN_VAULT_PASSWORD: ${{ secrets.ENDERPIN_VAULT_PASSWORD }}
@@ -86,6 +97,7 @@ jobs:
             --previous "$ENDERPIN_STATE/last.json" --record "$ENDERPIN_STATE/last.json"
           cp "$ENDERPIN_STATE/last.json" "$RUNNER_TEMP/enderpin-review/applied.json"
       - uses: actions/upload-artifact@v4
+        if: inputs.binary_only != true
         with:
           name: deployment-applied
           path: ${{ runner.temp }}/enderpin-review/applied.json

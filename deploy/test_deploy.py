@@ -378,6 +378,7 @@ profile="backend"
         names = [task["name"] for task in host_block]
         self.assertLess(names.index("Validate and stage every instance"), names.index("Protect both old and candidate backend ports"))
         block = yaml.safe_load((BASE / "ansible/stage.yml").read_text())
+        block += yaml.safe_load((BASE / "ansible/prepare.yml").read_text())
         names = [task["name"] for task in block]
         self.assertLess(names.index("Validate reserved native keys before staging"), names.index("Create isolated instance account"))
         for task in block:
@@ -394,7 +395,7 @@ profile="backend"
         (inputs / "config/paper-global.yml").write_text("chunks: {auto-save-interval: 100}\n")
         (inputs / "spigot.yml").write_text("settings: {sample-count: 8}\n")
         before = {p: p.read_bytes() for p in self.source.rglob("*") if p.is_file()}
-        block = yaml.safe_load((BASE / "ansible/stage.yml").read_text())
+        block = yaml.safe_load((BASE / "ansible/prepare.yml").read_text())
         start = next(i for i, task in enumerate(block) if task["name"] == "Copy manifest and lock without worlds or credentials")
         end = next(i for i, task in enumerate(block) if task["name"] == "Stage the reviewed Enderpin binary")
         stage_tasks = block[start:end]
@@ -596,7 +597,7 @@ profile="backend"
         binary.write_text("#!/bin/sh\ntouch '" + str(marker) + "'\n")
         stage = self.root / "stage"
         stage.mkdir()
-        tasks = yaml.safe_load((BASE / "ansible/stage.yml").read_text())
+        tasks = yaml.safe_load((BASE / "ansible/prepare.yml").read_text())
         start = next(i for i, task in enumerate(tasks) if task["name"] == "Stage the reviewed Enderpin binary")
         end = next(i for i, task in enumerate(tasks) if task["name"] == "Render the candidate service unit for change comparison")
         selected = tasks[start:end]
@@ -633,7 +634,9 @@ profile="backend"
                 for key in list(task):
                     if key.startswith("ansible.builtin.") and key.split(".")[-1] not in native:
                         task["host_model"] = dict(module=key.split(".")[-1], args=task.pop(key))
-        for name in ["stage.yml", "instance.yml", "firewall.yml", "decommission.yml"]:
+        for folder in ("files", "templates"):
+            shutil.copytree(BASE / "ansible" / folder, scenario / folder, dirs_exist_ok=True)
+        for name in ["stage.yml", "prepare.yml", "instance.yml", "firewall.yml", "decommission.yml"]:
             tasks = yaml.safe_load((BASE / "ansible" / name).read_text())
             instrument(tasks)
             (scenario / name).write_text(yaml.safe_dump(tasks, sort_keys=False))
@@ -752,6 +755,76 @@ profile="backend"
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("tcp dport 25566 drop", state["firewall"])
 
+    def test_installed_snapshot_checks_disk_drift_and_ignores_world(self):
+        spec = importlib.util.spec_from_file_location("installed", BASE / "ansible/files/installed.py")
+        installed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installed)
+        root = self.root / "host"
+        units = root / "units"
+        units.mkdir(parents=True)
+        (units / "enderpin-backend.service").write_text("unit")
+        instance = root / "backend"
+        (instance / "bin").mkdir(parents=True)
+        binary = instance / "bin/enderpin"
+        binary.write_bytes(b"binary")
+        binary.chmod(0o700)
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        (self.source / "server/files").mkdir(parents=True)
+        (self.source / "server/files/mod.jar").write_bytes(b"mod")
+        source = self.workspace(self.root, "servers/backend", "server")
+        workspace = instance / "workspace"
+        shutil.copytree(self.source, workspace)
+        (workspace / "shared").mkdir()
+        files = workspace / "server/files"
+        (files / "generated").write_text("secret")
+        (workspace / "server/run").mkdir()
+        (workspace / "server/run/world").write_bytes(b"world")
+
+        def matches(secret="secret"):
+            snapshot = installed.snapshot(root, "backend", "server", units)
+            self.assertNotIn("world", str(snapshot))
+            self.assertNotIn("secret", str(snapshot))
+            return filters.installed_matches(snapshot, source, digest, "unit", {"generated": secret})
+
+        self.assertTrue(matches())
+        self.assertFalse(matches("rotated"))
+        (files / "mod.jar").write_bytes(b"drift")
+        self.assertFalse(matches())
+        (files / "mod.jar").write_bytes(b"mod")
+        (files / "unexpected").symlink_to(workspace / "server/run/world")
+        self.assertFalse(matches())
+        (files / "unexpected").unlink()
+        (workspace / "enderpin.lock").write_text("broken")
+        self.assertFalse(matches())
+
+    def test_binary_upgrade_preserves_open_inode_and_refuses_bad_digest(self):
+        spec = importlib.util.spec_from_file_location("upgrade", BASE / "ansible/files/upgrade.py")
+        upgrade = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upgrade)
+        binary = self.root / "enderpin"
+        binary.write_bytes(b"old")
+        candidate = self.root / "new"
+        candidate.write_bytes(b"new")
+        expected = hashlib.sha256(b"new").hexdigest()
+        with self.assertRaises(RuntimeError):
+            upgrade.replace_binary(candidate, binary, "0" * 64)
+        self.assertEqual(binary.read_bytes(), b"old")
+        with binary.open("rb") as running:
+            self.assertTrue(upgrade.replace_binary(candidate, binary, expected))
+            self.assertEqual(running.read(), b"old")
+        self.assertEqual(binary.read_bytes(), b"new")
+        self.assertFalse(upgrade.replace_binary(candidate, binary, expected))
+        self.assertEqual(list(self.root.glob(".upgrade-*")), [])
+        with patch.object(upgrade.os, "geteuid", return_value=1001), \
+                patch.object(upgrade, "service_id", return_value="changed:2"), \
+                patch.object(upgrade, "replace_binary") as replace:
+            dest = self.root / "backend/bin"
+            dest.mkdir(parents=True)
+            shutil.copy(binary, dest / "enderpin")
+            with self.assertRaisesRegex(RuntimeError, "service changed"):
+                upgrade.main(str(self.root.resolve()), "backend", "server", candidate, "1", expected, "before:1")
+            replace.assert_not_called()
+
     def test_target_inputs_follow_profile_overrides_groups_and_runtime_locks(self):
         manifest = dict(format=4, minecraft="1.21.1",
                         profiles={"base": dict(groups=["common"], memory_mib=1024)},
@@ -803,6 +876,7 @@ profile="backend"
         restarts = [event for event in repeated["events"] if event["module"] == "systemd_service"
                     and event["args"]["name"] != "enderpin-firewall"]
         self.assertEqual(restarts, [])
+        self.assertFalse(any(event["module"] == "tempfile" for event in repeated["events"]))
         self.assertFalse(any(event["task"].startswith("Back up the stopped workspace")
                              for event in repeated["events"]))
         self.assertTrue(all(service["active"] for service in repeated["services"].values()))
@@ -825,6 +899,10 @@ profile="backend"
         started = [event["args"]["name"] for event in changed["events"]
                    if event["module"] == "systemd_service" and event["args"].get("state") == "started"]
         self.assertEqual(stopped, ["enderpin-backend"])
+        self.assertEqual([event["instance"] for event in changed["events"]
+                          if event["module"] == "tempfile"], ["backend"])
+        self.assertTrue(next(event["args"]["remote_src"] for event in changed["events"]
+                             if event["task"] == "Stage the reviewed Enderpin binary"))
         self.assertEqual(started, ["enderpin-backend"])
         self.assertTrue(all(service["active"] for service in changed["services"].values()))
 

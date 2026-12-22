@@ -106,6 +106,19 @@
     - name: Reconcile recorded instances and explicit decommission requests
       ansible.builtin.set_fact:
         enderpin_transition: "{{ enderpin_desired | enderpin_transition((enderpin_record_content.content | b64decode | from_json) if enderpin_record.stat.exists else none, enderpin_decommission | default([]), ansible_facts.services) }}"
+    - name: Read installed inputs in one round trip
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'files/installed.py') }}"]
+        stdin: "{{ dict(root=enderpin_root, instances=enderpin_desired) | to_json }}"
+        expand_argument_vars: false
+      register: installed_probe
+      changed_when: false
+      failed_when: false
+      no_log: true
+    - name: Keep the private snapshot only for this deployment
+      ansible.builtin.set_fact:
+        enderpin_installed: "{{ (installed_probe.stdout | from_json) if installed_probe.rc | default(1) == 0 else {} }}"
+      no_log: true
     - name: Stage the whole host before changing services or traffic rules
       block:
         - name: Validate and stage every instance

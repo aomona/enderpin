@@ -21,14 +21,6 @@
       integration: "{{ instance.integration | default('none') }}"
       connection_settings: "{{ dict(address=instance.address, port=instance.port, online_mode=source.runtime != 'paper', authentication='Velocity modern forwarding', secret='[REDACTED]') if instance.integration | default('none') == 'velocity' else dict(source='files/') }}"
       connection_settings_source: "{{ 'Velocity integration templates, inventory and vault (secret redacted)' if instance.integration | default('none') == 'velocity' else 'files/' }}"
-- name: Check for an unmigrated legacy game directory
-  ansible.builtin.stat:
-    path: "{{ instance_root }}/workspace/run/server"
-  register: legacy_game
-- name: Require explicit world migration before format 4 deployment
-  ansible.builtin.assert:
-    that: not legacy_game.stat.exists
-    fail_msg: "Back up and migrate workspace/run/server to workspace/{{ source.target }}/run before deploying format 4."
 - name: Validate authentication, bind address, and property lines
   ansible.builtin.assert:
     that:
@@ -37,165 +29,29 @@
       - instance.integration | default('none') != 'velocity' or source.runtime != 'velocity' or enderpin_backends | length > 0
       - instance.integration | default('none') != 'velocity' or source.runtime != 'velocity' or enderpin_try | length > 0
       - instance.integration | default('none') != 'velocity' or source.runtime != 'velocity' or enderpin_try | difference(enderpin_backends.keys() | list) | length == 0
-- name: Create isolated instance account
-  ansible.builtin.user:
-    name: "{{ instance_user }}"
-    home: "{{ instance_root }}"
-    create_home: false
-    shell: /usr/sbin/nologin
-    system: true
-- name: Create private instance directories
-  ansible.builtin.file:
-    path: "{{ instance_root }}/{{ item }}"
-    state: directory
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0700'
-  loop: ['', bin, cache, workspace, backups]
-- name: Create disposable staging workspace
-  ansible.builtin.tempfile:
-    state: directory
-    path: "{{ instance_root }}"
-    prefix: stage-
-  register: staged
-- name: Track staging files for cleanup even when validation fails
+- name: Compare only this target and the files it would install
+  vars:
+    integrated: "{{ instance.integration | default('none') == 'velocity' }}"
+    proxy_files:
+      velocity.toml: "{{ lookup('ansible.builtin.template', 'templates/velocity.toml.j2') }}"
+      forwarding.secret: "{{ enderpin_forwarding_secret }}"
+    fabric_files:
+      server.properties: "{{ lookup('ansible.builtin.template', 'templates/server.properties.j2') }}"
+      config/FabricProxy-Lite.toml: "{{ lookup('ansible.builtin.template', 'templates/FabricProxy-Lite.toml.j2') }}"
+    paper_files:
+      server.properties: "{{ lookup('ansible.builtin.template', 'templates/server.properties.j2') }}"
+      config/paper-global.yml: "{{ lookup('ansible.builtin.template', 'templates/paper-global.yml.j2') }}"
+      spigot.yml: "{{ source.native.spigot | combine({'settings': {'bungeecord': false}}, recursive=true) | to_nice_yaml }}"
+    generated: "{{ {} if not integrated else proxy_files if source.runtime == 'velocity' else fabric_files if source.runtime == 'fabric' else paper_files }}"
+    unit: "{{ lookup('ansible.builtin.template', 'templates/enderpin.service.j2') }}"
+    installed: "{{ enderpin_installed.get(instance.name, {}) }}"
+    service: "{{ ansible_facts.services.get('enderpin-' ~ instance.name ~ '.service', {}) }}"
   ansible.builtin.set_fact:
-    enderpin_staged: "{{ enderpin_staged + [dict(instance=instance, source=source | combine({'native': {}}), staged=staged)] }}"
-- name: Make staging workspace accessible to its account
-  ansible.builtin.file:
-    path: "{{ staged.path }}"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0700'
-- name: Copy manifest and lock without worlds or credentials
-  ansible.builtin.copy:
-    src: "{{ source.path }}/{{ item }}"
-    dest: "{{ staged.path }}/{{ item }}"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  loop: [enderpin.toml, enderpin.lock]
-- name: Create selected input directories
-  ansible.builtin.file:
-    path: "{{ staged.path }}/{{ item }}"
-    state: directory
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0700'
-  loop: "{{ source.inputs + ['shared'] }}"
-- name: Copy selected target and shared file groups
-  ansible.builtin.copy:
-    src: "{{ source.path }}/{{ item }}/"
-    dest: "{{ staged.path }}/{{ item }}/"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: preserve
-  loop: "{{ source.inputs }}"
+    reuse_binary: "{{ installed.get('binary') == enderpin_binary_sha256 }}"
+    skip_stage: >-
+      {{ service.get('state') == 'running' and service.get('status') == 'enabled'
+         and installed | enderpin_installed_matches(source, enderpin_binary_sha256, unit, generated) }}
   no_log: true
-- name: Create directories for generated shared inputs
-  ansible.builtin.file:
-    path: "{{ staged.path }}/{{ source.target }}/files/config"
-    state: directory
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0700'
-- name: Render proxy configuration
-  ansible.builtin.template:
-    src: templates/velocity.toml.j2
-    dest: "{{ staged.path }}/{{ source.target }}/files/velocity.toml"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  when: instance.integration | default('none') == 'velocity' and source.runtime == 'velocity'
-  no_log: true
-- name: Stage persistent forwarding secret for Velocity
-  ansible.builtin.copy:
-    content: "{{ enderpin_forwarding_secret }}"
-    dest: "{{ staged.path }}/{{ source.target }}/files/forwarding.secret"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  when: instance.integration | default('none') == 'velocity' and source.runtime == 'velocity'
-  no_log: true
-- name: Render backend properties
-  ansible.builtin.template:
-    src: templates/server.properties.j2
-    dest: "{{ staged.path }}/{{ source.target }}/files/server.properties"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  when: instance.integration | default('none') == 'velocity' and source.runtime != 'velocity'
-  no_log: true
-- name: Render forwarding configuration
-  ansible.builtin.template:
-    src: "templates/{{ 'FabricProxy-Lite.toml' if source.runtime == 'fabric' else 'paper-global.yml' }}.j2"
-    dest: "{{ staged.path }}/{{ source.target }}/files/config/{{ 'FabricProxy-Lite.toml' if source.runtime == 'fabric' else 'paper-global.yml' }}"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  when: instance.integration | default('none') == 'velocity' and source.runtime != 'velocity'
-  no_log: true
-- name: Disable legacy BungeeCord forwarding
-  ansible.builtin.copy:
-    content: "{{ source.native.spigot | combine({'settings': {'bungeecord': false}}, recursive=true) | to_nice_yaml }}"
-    dest: "{{ staged.path }}/{{ source.target }}/files/spigot.yml"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0600'
-  when: instance.integration | default('none') == 'velocity' and source.runtime == 'paper'
-  no_log: true
-- name: Stage the reviewed Enderpin binary
-  ansible.builtin.copy:
-    src: "{{ enderpin_binary }}"
-    dest: "{{ staged.path }}/enderpin"
-    owner: "{{ instance_user }}"
-    group: "{{ instance_user }}"
-    mode: '0700'
-- name: Check staged binary content before executing it
-  ansible.builtin.stat:
-    path: "{{ staged.path }}/enderpin"
-    checksum_algorithm: sha256
-  register: staged_binary
-- name: Require the pinned binary digest
-  ansible.builtin.assert:
-    that:
-      - enderpin_binary_version | length > 0
-      - enderpin_binary_sha256 is match('^[0-9a-f]{64}$')
-      - staged_binary.stat.checksum == enderpin_binary_sha256
-- name: Verify and cache all locked downloads before stopping the live server
-  become_user: "{{ instance_user }}"
-  ansible.builtin.command:
-    argv: ["{{ staged.path }}/enderpin", -C, "{{ staged.path }}", --cache-dir, "{{ instance_root }}/cache", sync, --target, "{{ source.target }}", --locked]
-  changed_when: false
-- name: Render the candidate service unit for change comparison
-  ansible.builtin.template:
-    src: templates/enderpin.service.j2
-    dest: "{{ staged.path }}/enderpin.service"
-    mode: '0600'
-- name: Compare staged inputs with the installed instance
-  ansible.builtin.command:
-    argv: [diff, -r, -q, "{{ item.src }}", "{{ item.dst }}"]
-  loop:
-    - {src: "{{ staged.path }}/{{ source.target }}/files", dst: "{{ instance_root }}/workspace/{{ source.target }}/files"}
-    - {src: "{{ staged.path }}/shared", dst: "{{ instance_root }}/workspace/shared"}
-    - {src: "{{ staged.path }}/enderpin", dst: "{{ instance_root }}/bin/enderpin"}
-    - {src: "{{ staged.path }}/enderpin.service", dst: "/etc/systemd/system/enderpin-{{ instance.name }}.service"}
-  register: enderpin_input_comparison
-  changed_when: false
-  # Any difference or unreadable path (first deployment, drift) means deploy;
-  # only a fully identical installed state may skip the restart.
-  failed_when: false
-- name: Read staged and installed workspace configuration for target comparison
-  ansible.builtin.slurp:
-    src: "{{ item }}"
-  loop:
-    - "{{ staged.path }}/enderpin.toml"
-    - "{{ staged.path }}/enderpin.lock"
-    - "{{ instance_root }}/workspace/enderpin.toml"
-    - "{{ instance_root }}/workspace/enderpin.lock"
-  register: workspace_inputs
-  failed_when: false
-  no_log: true
-- name: Record whether this instance needs redeployment
-  ansible.builtin.set_fact:
-    enderpin_staged: "{{ enderpin_staged[:-1] + [enderpin_staged[-1] | combine({'changed': not (workspace_inputs.results | enderpin_matching_inputs(source.target)) or (enderpin_input_comparison.results | map(attribute='rc') | list | difference([0]) | length) > 0})] }}"
+- name: Stage only instances that need validation or repair
+  ansible.builtin.include_tasks: prepare.yml
+  when: not skip_stage

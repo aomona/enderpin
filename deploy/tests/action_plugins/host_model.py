@@ -70,7 +70,10 @@ class ActionModule(ActionBase):
             if args["src"] in state["files"]:
                 result["content"] = base64.b64encode(state["files"][args["src"]].encode()).decode()
         elif module == "service_facts":
-            result["ansible_facts"] = dict(services={name + ".service": {} for name in state["services"]})
+            result["ansible_facts"] = dict(services={
+                name + ".service": dict(state="running" if service["active"] else "stopped",
+                                        status="enabled" if service["enabled"] else "disabled")
+                for name, service in state["services"].items()})
         elif module == "tempfile":
             result.update(path=args["path"] + "/stage-test", changed=True)
         elif module in ["copy", "template"]:
@@ -104,7 +107,27 @@ class ActionModule(ActionBase):
         elif module == "command":
             argv = args["argv"]
             result.update(rc=0, stdout="", stdout_lines=[])
-            if argv[:2] == ["systemctl", "show"]:
+            if task == "Read installed inputs in one round trip":
+                request = json.loads(args["stdin"])
+                snapshot = {}
+                for item in request["instances"]:
+                    name, target = item["name"], item["target"]
+                    base = request["root"] + "/" + name
+                    root = base + "/workspace/"
+                    def digest(path):
+                        return hashlib.sha256(state["files"][path].encode()).hexdigest()
+                    try:
+                        snapshot[name] = {
+                            "binary": digest(base + "/bin/enderpin"),
+                            "unit": digest("/etc/systemd/system/enderpin-" + name + ".service"),
+                            "files": {k[len(root):]: v for k, v in state["files"].items()
+                                      if k.startswith((root + target + "/files/", root + "shared/"))},
+                            **{key: base64.b64encode(state["files"][root + key].encode()).decode()
+                               for key in ("enderpin.toml", "enderpin.lock")}}
+                    except KeyError:
+                        pass
+                result["stdout"] = json.dumps(snapshot)
+            elif argv[:2] == ["systemctl", "show"]:
                 service = state["services"].get(argv[2].removesuffix(".service"))
                 load_state = "loaded" if service else "not-found"
                 service = service or dict(active=False, enabled=False)
